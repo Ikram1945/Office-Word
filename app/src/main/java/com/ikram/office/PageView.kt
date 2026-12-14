@@ -156,10 +156,7 @@ class PageView @JvmOverloads constructor(
         // Hanya beberapa ilustrasi pertama yang ditunggu; sisanya menyusul
         // di background supaya dokumen panjang cepat terbuka.
         val images = blocks.filterIsInstance<Block.Image>()
-        images.take(6).forEach { decodeBitmap(it) }
-        if (images.size > 6) {
-            Thread { images.drop(6).forEach { decodeBitmap(it) } }.start()
-        }
+        Thread { images.forEach { decodeBitmap(it) } }.start()
     }
 
     private fun decodeBitmap(block: Block.Image): android.graphics.Bitmap? {
