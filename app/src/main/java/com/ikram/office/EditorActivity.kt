@@ -71,6 +71,9 @@ class EditorActivity : AppCompatActivity() {
         pageView.onCommitText = { text -> pageInsertText(text) }
         pageView.onDeleteBefore = { pageDeleteBefore() }
         pageView.onEnter = { pageEnter() }
+        pageView.onZoomChanged = { percent ->
+            findViewById<android.widget.TextView>(R.id.txtZoom).text = "$percent%"
+        }
 
         val uriText = intent.getStringExtra(EXTRA_URI)
         lifecycleScope.launch {
@@ -402,6 +405,7 @@ class EditorActivity : AppCompatActivity() {
             button.text = "Edit"
             recycler.visibility = android.view.View.GONE
             scroll.visibility = android.view.View.VISIBLE
+            findViewById<android.widget.TextView>(R.id.txtZoom).visibility = android.view.View.VISIBLE
             val pageView = findViewById<PageView>(R.id.pageView)
             pageView.headerText = doc.headerText
             pageView.footerText = doc.footerText
@@ -416,6 +420,7 @@ class EditorActivity : AppCompatActivity() {
             }
         } else {
             button.text = "Halaman"
+            findViewById<android.widget.TextView>(R.id.txtZoom).visibility = android.view.View.GONE
             scroll.visibility = android.view.View.GONE
             recycler.visibility = android.view.View.VISIBLE
         }

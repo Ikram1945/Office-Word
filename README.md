@@ -42,7 +42,9 @@ file baru, file asli tidak ditimpa.
 Tombol Halaman mengaktifkan mesin layout buatan sendiri (LayoutEngine.kt +
 PageView.kt): style resolver dari styles.xml, pengukuran teks, pemotongan
 baris, pagination A4 sesuai margin dokumen, renderer Canvas, zoom cubit,
-dan edit langsung di mode halaman seperti OfficeSuite: ketuk teks untuk
+zoom cubit 10% sampai 400% (zoom out jauh menampilkan banyak halaman
+seperti grid OfficeSuite, ketuk halaman untuk zoom masuk, indikator persen
+di pojok), dan edit langsung di mode halaman seperti OfficeSuite: ketuk teks untuk
 menaruh kursor, lalu ketik dengan keyboard, hapus, dan Enter membelah
 paragraf. Hasil edit sama tersimpan ke docx.
 

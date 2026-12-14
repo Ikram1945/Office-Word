@@ -93,7 +93,11 @@ class PageView @JvmOverloads constructor(
         }
     }
 
+    /** 1f = halaman selebar layar. 0.1f = zoom out 10% seperti OfficeSuite. */
     private var zoom = 1f
+    private var panX = 0f
+    private var lastTouchX = 0f
+    var onZoomChanged: ((Int) -> Unit)? = null
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val pagePaint = Paint().apply { color = Color.WHITE }
     private val shadowPaint = Paint().apply { color = Color.rgb(180, 180, 180) }
@@ -102,7 +106,9 @@ class PageView @JvmOverloads constructor(
         context,
         object : ScaleGestureDetector.SimpleOnScaleGestureListener() {
             override fun onScale(detector: ScaleGestureDetector): Boolean {
-                zoom = (zoom * detector.scaleFactor).coerceIn(0.6f, 3.5f)
+                zoom = (zoom * detector.scaleFactor).coerceIn(0.1f, 4f)
+                if (zoom <= 1f) panX = 0f
+                onZoomChanged?.invoke((zoom * 100).toInt())
                 requestLayout()
                 invalidate()
                 return true
@@ -117,6 +123,11 @@ class PageView @JvmOverloads constructor(
         return fit * zoom
     }
 
+    private fun columns(pageW: Float): Int {
+        if (zoom >= 0.55f) return 1
+        return max(1, ((width - 16f) / (pageW + 12f)).toInt())
+    }
+
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
         val w = MeasureSpec.getSize(widthMeasureSpec)
         val res = result
@@ -125,8 +136,11 @@ class PageView @JvmOverloads constructor(
         } else {
             val fit = (w - 24f) / res.pageWidthPt
             val s = fit * zoom
+            val pageW = res.pageWidthPt * s
             val pageH = res.pageHeightPt * s
-            ((pageH + 16f) * res.pages.size + 16f).toInt()
+            val cols = if (zoom >= 0.55f) 1 else max(1, ((w - 16f) / (pageW + 12f)).toInt())
+            val rows = (res.pages.size + cols - 1) / cols
+            ((pageH + 16f) * rows + 16f).toInt()
         }
         setMeasuredDimension(w, max(h, 200))
     }
@@ -138,8 +152,12 @@ class PageView @JvmOverloads constructor(
         val s = scale()
         val pageW = res.pageWidthPt * s
         val pageH = res.pageHeightPt * s
-        val left = (width - pageW) / 2f
+        val cols = columns(pageW)
+        val gridW = cols * pageW + (cols - 1) * 12f
+        val startLeft = if (cols > 1) (width - gridW) / 2f else (width - pageW) / 2f + panX
+        var left = startLeft
         var top = 16f
+        var column = 0
 
         for (page in res.pages) {
             canvas.drawRect(left + 3f, top + 3f, left + pageW + 3f, top + pageH + 3f, shadowPaint)
@@ -216,23 +234,59 @@ class PageView @JvmOverloads constructor(
                     }
                 }
             }
-            top += pageH + 16f
+            column++
+            if (column >= cols) {
+                column = 0
+                left = startLeft
+                top += pageH + 16f
+            } else {
+                left += pageW + 12f
+            }
         }
     }
 
     override fun onTouchEvent(event: MotionEvent): Boolean {
         scaleDetector.onTouchEvent(event)
+        if (zoom > 1f && event.pointerCount == 1) {
+            when (event.action) {
+                MotionEvent.ACTION_DOWN -> lastTouchX = event.x
+                MotionEvent.ACTION_MOVE -> {
+                    panX += event.x - lastTouchX
+                    lastTouchX = event.x
+                    val res0 = result
+                    if (res0 != null) {
+                        val pageW0 = res0.pageWidthPt * scale()
+                        val limit = max(0f, (pageW0 - width) / 2f + 24f)
+                        panX = panX.coerceIn(-limit, limit)
+                    }
+                    invalidate()
+                }
+            }
+        }
         if (event.action == MotionEvent.ACTION_UP && !scaleDetector.isInProgress) {
             val res = result ?: return true
             val s = scale()
             val pageW = res.pageWidthPt * s
             val pageH = res.pageHeightPt * s
-            val left = (width - pageW) / 2f
+            val cols = columns(pageW)
+            val gridW = cols * pageW + (cols - 1) * 12f
+            val startLeft = if (cols > 1) (width - gridW) / 2f else (width - pageW) / 2f + panX
+            var left = startLeft
             var top = 16f
+            var column = 0
             for (page in res.pages) {
-                if (event.y in top..(top + pageH)) {
+                if (event.y in top..(top + pageH) && event.x in left..(left + pageW)) {
                     val yPt = (event.y - top) / s
                     val line = page.lines.minByOrNull { kotlin.math.abs(it.y - yPt) }
+                    if (zoom < 0.55f) {
+                        // Zoom out jauh: ketuk halaman untuk zoom ke halaman itu.
+                        zoom = 1f
+                        panX = 0f
+                        onZoomChanged?.invoke(100)
+                        requestLayout()
+                        invalidate()
+                        break
+                    }
                     if (line != null) {
                         val xPt = (event.x - left) / s
                         var bestOffset = line.segments.firstOrNull()?.offsetInBlock ?: 0
@@ -260,7 +314,14 @@ class PageView @JvmOverloads constructor(
                     }
                     break
                 }
-                top += pageH + 16f
+                column++
+                if (column >= cols) {
+                    column = 0
+                    left = startLeft
+                    top += pageH + 16f
+                } else {
+                    left += pageW + 12f
+                }
             }
             performClick()
         }
