@@ -179,7 +179,7 @@ class PageView @JvmOverloads constructor(
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         BitmapFactory.decodeByteArray(block.bytes, 0, block.bytes.size, bounds)
         var sample = 1
-        while (bounds.outWidth / (sample * 2) >= 1080) sample *= 2
+        while (bounds.outWidth / (sample * 2) >= 720) sample *= 2
         val options = BitmapFactory.Options().apply { inSampleSize = sample }
         val bitmap = BitmapFactory.decodeByteArray(block.bytes, 0, block.bytes.size, options)
         if (bitmap != null) {
@@ -354,7 +354,12 @@ class PageView @JvmOverloads constructor(
         var column = 0
 
         for ((pageIndex, page) in res.pages.withIndex()) {
-            if (top + pageH >= 0 && top <= height && pageIndex != lastReportedPage) {
+            // Halaman yang disimpan adalah yang paling banyak terlihat,
+            // bukan sisa halaman sebelumnya di atas layar.
+            val visibleTop = max(top, 0f)
+            val visibleBottom = kotlin.math.min(top + pageH, height.toFloat())
+            val visibleHeight = visibleBottom - visibleTop
+            if (visibleHeight > pageH * 0.5f && pageIndex != lastReportedPage) {
                 lastReportedPage = pageIndex
                 onPageChanged?.invoke(pageIndex)
             }
