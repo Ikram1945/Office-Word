@@ -70,6 +70,13 @@ class EditorActivity : AppCompatActivity() {
         pageView.onCommitText = { text -> pageInsertText(text) }
         pageView.onDeleteBefore = { pageDeleteBefore() }
         pageView.onEnter = { pageEnter() }
+        pageView.onPageChanged = { pageIndex ->
+            val uriText = intent.getStringExtra(EXTRA_URI)
+            if (uriText != null) {
+                getSharedPreferences("posisi_baca", MODE_PRIVATE).edit()
+                    .putInt(uriText, pageIndex).apply()
+            }
+        }
         pageView.onZoomChanged = { percent ->
             findViewById<android.widget.TextView>(R.id.txtZoom).text = "$percent%"
         }
@@ -474,14 +481,20 @@ class EditorActivity : AppCompatActivity() {
         findViewById<android.widget.TextView>(R.id.txtZoom).visibility = android.view.View.VISIBLE
         pageView.headerText = doc.headerText
         pageView.footerText = doc.footerText
+        val uriText = intent.getStringExtra(EXTRA_URI)
+        val savedPage = if (uriText == null) 0 else
+            getSharedPreferences("posisi_baca", MODE_PRIVATE).getInt(uriText, 0)
+        findViewById<android.view.View>(R.id.progressLayout).visibility =
+            android.view.View.VISIBLE
         lifecycleScope.launch {
             var shown = false
             val result = withContext(Dispatchers.Default) {
                 val layout = LayoutEngine.layout(doc) { partial ->
                     runOnUiThread {
                         pageView.result = partial
-                        if (!shown) {
+                        if (!shown && partial.pages.size > savedPage) {
                             shown = true
+                            pageView.scrollToPage(savedPage)
                             findViewById<android.view.View>(R.id.loadingOverlay).visibility =
                                 android.view.View.GONE
                         }
@@ -491,8 +504,11 @@ class EditorActivity : AppCompatActivity() {
                 layout
             }
             pageView.result = result
+            if (!shown) pageView.scrollToPage(savedPage)
             pageView.prewarmPageBitmaps()
             findViewById<android.view.View>(R.id.loadingOverlay).visibility =
+                android.view.View.GONE
+            findViewById<android.view.View>(R.id.progressLayout).visibility =
                 android.view.View.GONE
             Toast.makeText(
                 this@EditorActivity,

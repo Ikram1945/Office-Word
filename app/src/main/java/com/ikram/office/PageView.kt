@@ -145,6 +145,22 @@ class PageView @JvmOverloads constructor(
     private val scroller = OverScroller(context)
     private var velocityTracker: VelocityTracker? = null
     var onZoomChanged: ((Int) -> Unit)? = null
+    var onPageChanged: ((Int) -> Unit)? = null
+    private var lastReportedPage = -1
+
+    fun scrollToPage(pageIndex: Int) {
+        val res = result ?: return
+        if (pageIndex !in res.pages.indices) return
+        val s = scale()
+        val pageW = res.pageWidthPt * s
+        val pageH = res.pageHeightPt * s
+        val cols = columns(pageW)
+        val row = pageIndex / cols
+        scrollOffsetY = (4f + row * (pageH + 4f)).coerceIn(
+            0f, max(0f, contentHeight() - height)
+        )
+        invalidate()
+    }
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.LINEAR_TEXT_FLAG).apply {
         hinting = Paint.HINTING_OFF
     }
@@ -338,6 +354,10 @@ class PageView @JvmOverloads constructor(
         var column = 0
 
         for ((pageIndex, page) in res.pages.withIndex()) {
+            if (top + pageH >= 0 && top <= height && pageIndex != lastReportedPage) {
+                lastReportedPage = pageIndex
+                onPageChanged?.invoke(pageIndex)
+            }
             if (top + pageH < 0 || top > height) {
                 column++
                 if (column >= cols) {
