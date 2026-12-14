@@ -35,6 +35,8 @@ class EditorActivity : AppCompatActivity() {
     private var focused: EditText? = null
     private var focusedBlock: Block.Paragraph? = null
     private var pageMode = false
+    private var cursorBlock = -1
+    private var cursorOffset = 0
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -61,14 +63,14 @@ class EditorActivity : AppCompatActivity() {
         findViewById<Button>(R.id.btnPageBreak).setOnClickListener { insertPageBreak() }
         findViewById<Button>(R.id.btnPdf).setOnClickListener { exportPdf() }
         findViewById<Button>(R.id.btnViewMode).setOnClickListener { toggleViewMode() }
-        findViewById<PageView>(R.id.pageView).onBlockTap = { blockIndex ->
-            val doc = docx
-            if (doc != null && blockIndex in doc.blocks.indices) {
-                setPageMode(false)
-                val rowIndex = adapter?.rowIndexOf(doc.blocks[blockIndex]) ?: -1
-                if (rowIndex >= 0) recycler.smoothScrollToPosition(rowIndex)
-            }
+        val pageView = findViewById<PageView>(R.id.pageView)
+        pageView.onCursor = { blockIndex, offset ->
+            cursorBlock = blockIndex
+            cursorOffset = offset
         }
+        pageView.onCommitText = { text -> pageInsertText(text) }
+        pageView.onDeleteBefore = { pageDeleteBefore() }
+        pageView.onEnter = { pageEnter() }
 
         val uriText = intent.getStringExtra(EXTRA_URI)
         lifecycleScope.launch {
@@ -408,7 +410,7 @@ class EditorActivity : AppCompatActivity() {
                 pageView.result = result
                 Toast.makeText(
                     this@EditorActivity,
-                    "${result.pages.size} halaman, ketuk untuk edit, cubit untuk zoom",
+                    "${result.pages.size} halaman, ketuk teks untuk menulis, cubit untuk zoom",
                     Toast.LENGTH_SHORT
                 ).show()
             }
@@ -417,6 +419,110 @@ class EditorActivity : AppCompatActivity() {
             scroll.visibility = android.view.View.GONE
             recycler.visibility = android.view.View.VISIBLE
         }
+    }
+
+    // --- Edit langsung di mode halaman ---
+
+    private fun relayoutPage() {
+        val doc = docx ?: return
+        val pageView = findViewById<PageView>(R.id.pageView)
+        pageView.cursorBlockIndex = cursorBlock
+        pageView.cursorOffset = cursorOffset
+        lifecycleScope.launch {
+            val result = withContext(Dispatchers.Default) { LayoutEngine.layout(doc) }
+            pageView.result = result
+        }
+    }
+
+    private fun cursorParagraph(): Block.Paragraph? {
+        val doc = docx ?: return null
+        if (cursorBlock !in doc.blocks.indices) return null
+        return doc.blocks[cursorBlock] as? Block.Paragraph
+    }
+
+    /** Sisip teks di posisi kursor, mengikuti format karakter sebelumnya. */
+    private fun pageInsertText(text: String) {
+        val paragraph = cursorParagraph() ?: return
+        if (paragraph.runs.isEmpty()) paragraph.runs.add(Run(""))
+        var remaining = cursorOffset
+        for (run in paragraph.runs) {
+            if (remaining <= run.text.length) {
+                run.text = run.text.substring(0, remaining) + text + run.text.substring(remaining)
+                cursorOffset += text.length
+                relayoutPage()
+                return
+            }
+            remaining -= run.text.length
+        }
+        val last = paragraph.runs.last()
+        last.text += text
+        cursorOffset += text.length
+        relayoutPage()
+    }
+
+    private fun pageDeleteBefore() {
+        val doc = docx ?: return
+        val paragraph = cursorParagraph() ?: return
+        if (cursorOffset == 0) {
+            // Di awal paragraf: gabung dengan paragraf sebelumnya.
+            if (cursorBlock > 0) {
+                val previous = doc.blocks[cursorBlock - 1] as? Block.Paragraph ?: return
+                cursorOffset = previous.runs.sumOf { it.text.length }
+                previous.runs.addAll(paragraph.runs)
+                doc.blocks.removeAt(cursorBlock)
+                cursorBlock--
+                adapter?.notifyDataSetChanged()
+                relayoutPage()
+            }
+            return
+        }
+        var remaining = cursorOffset
+        for (run in paragraph.runs) {
+            if (remaining <= run.text.length) {
+                if (remaining > 0) {
+                    run.text = run.text.removeRange(remaining - 1, remaining)
+                    cursorOffset--
+                }
+                relayoutPage()
+                return
+            }
+            remaining -= run.text.length
+        }
+    }
+
+    /** Enter di mode halaman: belah paragraf jadi dua. */
+    private fun pageEnter() {
+        val doc = docx ?: return
+        val paragraph = cursorParagraph() ?: return
+        val newRuns = mutableListOf<Run>()
+        var remaining = cursorOffset
+        val iterator = paragraph.runs.listIterator()
+        while (iterator.hasNext()) {
+            val run = iterator.next()
+            when {
+                remaining >= run.text.length -> remaining -= run.text.length
+                remaining > 0 -> {
+                    newRuns.add(run.copy(text = run.text.substring(remaining)))
+                    run.text = run.text.substring(0, remaining)
+                    remaining = 0
+                }
+                else -> {
+                    newRuns.add(run)
+                    iterator.remove()
+                }
+            }
+        }
+        if (newRuns.isEmpty()) newRuns.add(Run(""))
+        val newBlock = Block.Paragraph(
+            style = if (paragraph.style?.contains("Heading", ignoreCase = true) == true) "Normal" else paragraph.style,
+            align = paragraph.align,
+            runs = newRuns
+        )
+        doc.blocks.add(cursorBlock + 1, newBlock)
+        cursorBlock++
+        cursorOffset = 0
+        adapter?.notifyDataSetChanged()
+        relayoutPage()
     }
 
     companion object {

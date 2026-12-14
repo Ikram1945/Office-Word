@@ -17,7 +17,8 @@ object LayoutEngine {
         val bold: Boolean,
         val italic: Boolean,
         val underline: Boolean,
-        val font: String?
+        val font: String?,
+        val offsetInBlock: Int = 0
     )
 
     data class Line(
@@ -149,12 +150,14 @@ object LayoutEngine {
         contentW: Float
     ): List<Pair<List<Segment>, Float>> {
         // Pecah jadi kata-kata, tiap kata membawa format run-nya.
-        data class Word(val text: String, val run: Run)
+        data class Word(val text: String, val run: Run, val offset: Int)
         val words = mutableListOf<Word>()
+        var offset = 0
         for (run in paragraph.runs) {
             val parts = run.text.split(Regex("(?<=\\s)|(?=\\s)"))
             for (part in parts) {
-                if (part.isNotEmpty()) words.add(Word(part, run))
+                if (part.isNotEmpty()) words.add(Word(part, run, offset))
+                offset += part.length
             }
         }
         val defaultSize = paragraph.runs.maxOfOrNull { it.sizePt } ?: 12f
@@ -189,7 +192,8 @@ object LayoutEngine {
             current.add(
                 Segment(
                     word.text, 0f, word.run.sizePt,
-                    word.run.bold, word.run.italic, word.run.underline, word.run.font
+                    word.run.bold, word.run.italic, word.run.underline, word.run.font,
+                    word.offset
                 )
             )
             currentWidth += wordWidth

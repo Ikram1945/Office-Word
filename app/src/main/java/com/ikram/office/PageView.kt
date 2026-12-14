@@ -7,7 +7,12 @@ import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.RectF
 import android.util.AttributeSet
+import android.view.KeyEvent
 import android.view.MotionEvent
+import android.view.inputmethod.BaseInputConnection
+import android.view.inputmethod.EditorInfo
+import android.view.inputmethod.InputConnection
+import android.view.inputmethod.InputMethodManager
 import android.view.ScaleGestureDetector
 import android.view.View
 import kotlin.math.max
@@ -30,6 +35,63 @@ class PageView @JvmOverloads constructor(
     var headerText: String = ""
     var footerText: String = ""
     var onBlockTap: ((Int) -> Unit)? = null
+    /** Ketuk di halaman: blok dan offset karakter tempat kursor ditaruh. */
+    var onCursor: ((Int, Int) -> Unit)? = null
+    /** Teks diketik dari keyboard. */
+    var onCommitText: ((String) -> Unit)? = null
+    var onDeleteBefore: (() -> Unit)? = null
+    var onEnter: (() -> Unit)? = null
+
+    var cursorBlockIndex: Int = -1
+    var cursorOffset: Int = 0
+    private var cursorVisible = true
+
+    init {
+        isFocusable = true
+        isFocusableInTouchMode = true
+    }
+
+    fun showKeyboard() {
+        requestFocus()
+        val imm = context.getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager
+        imm.showSoftInput(this, InputMethodManager.SHOW_IMPLICIT)
+    }
+
+    override fun onCheckIsTextEditor(): Boolean = true
+
+    override fun onCreateInputConnection(outAttrs: EditorInfo): InputConnection {
+        outAttrs.inputType = android.text.InputType.TYPE_CLASS_TEXT or
+            android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE or
+            android.text.InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
+        outAttrs.imeOptions = EditorInfo.IME_FLAG_NO_EXTRACT_UI
+        return object : BaseInputConnection(this, true) {
+            override fun commitText(text: CharSequence?, newCursorPosition: Int): Boolean {
+                if (!text.isNullOrEmpty()) onCommitText?.invoke(text.toString())
+                return true
+            }
+
+            override fun deleteSurroundingText(beforeLength: Int, afterLength: Int): Boolean {
+                repeat(beforeLength.coerceAtLeast(1)) { onDeleteBefore?.invoke() }
+                return true
+            }
+
+            override fun sendKeyEvent(event: KeyEvent): Boolean {
+                if (event.action == KeyEvent.ACTION_DOWN) {
+                    when (event.keyCode) {
+                        KeyEvent.KEYCODE_DEL -> {
+                            onDeleteBefore?.invoke()
+                            return true
+                        }
+                        KeyEvent.KEYCODE_ENTER -> {
+                            onEnter?.invoke()
+                            return true
+                        }
+                    }
+                }
+                return super.sendKeyEvent(event)
+            }
+        }
+    }
 
     private var zoom = 1f
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
@@ -130,6 +192,30 @@ class PageView @JvmOverloads constructor(
                 }
             }
             paint.isUnderlineText = false
+
+            // Kursor teks berkedip di posisi edit.
+            if (cursorBlockIndex >= 0 && cursorVisible) {
+                for (line in page.lines) {
+                    if (line.blockIndex != cursorBlockIndex) continue
+                    for (segment in line.segments) {
+                        val segStart = segment.offsetInBlock
+                        val segEnd = segStart + segment.text.length
+                        if (cursorOffset in segStart..segEnd) {
+                            paint.textSize = segment.sizePt * s
+                            paint.typeface = LayoutEngine.typefaceFor(
+                                Run(segment.text, segment.bold, segment.italic, segment.underline, segment.sizePt, segment.font)
+                            )
+                            val before = segment.text.substring(0, cursorOffset - segStart)
+                            val cx = left + segment.x * s + paint.measureText(before)
+                            val cy = top + line.y * s
+                            paint.color = Color.rgb(43, 87, 154)
+                            paint.strokeWidth = 2f
+                            canvas.drawLine(cx, cy - segment.sizePt * s, cx, cy + 3f * s, paint)
+                            paint.color = Color.BLACK
+                        }
+                    }
+                }
+            }
             top += pageH + 16f
         }
     }
@@ -147,9 +233,31 @@ class PageView @JvmOverloads constructor(
                 if (event.y in top..(top + pageH)) {
                     val yPt = (event.y - top) / s
                     val line = page.lines.minByOrNull { kotlin.math.abs(it.y - yPt) }
-                    val image = page.images.firstOrNull { yPt in it.y..(it.y + it.height) }
-                    val blockIndex = image?.blockIndex ?: line?.blockIndex
-                    if (blockIndex != null) onBlockTap?.invoke(blockIndex)
+                    if (line != null) {
+                        val xPt = (event.x - left) / s
+                        var bestOffset = line.segments.firstOrNull()?.offsetInBlock ?: 0
+                        var bestDistance = Float.MAX_VALUE
+                        for (segment in line.segments) {
+                            paint.textSize = segment.sizePt
+                            paint.typeface = LayoutEngine.typefaceFor(
+                                Run(segment.text, segment.bold, segment.italic, segment.underline, segment.sizePt, segment.font)
+                            )
+                            for (i in 0..segment.text.length) {
+                                val cx = segment.x + paint.measureText(segment.text.substring(0, i))
+                                val distance = kotlin.math.abs(cx - xPt)
+                                if (distance < bestDistance) {
+                                    bestDistance = distance
+                                    bestOffset = segment.offsetInBlock + i
+                                }
+                            }
+                        }
+                        cursorBlockIndex = line.blockIndex
+                        cursorOffset = bestOffset
+                        cursorVisible = true
+                        invalidate()
+                        showKeyboard()
+                        onCursor?.invoke(line.blockIndex, bestOffset)
+                    }
                     break
                 }
                 top += pageH + 16f
@@ -157,6 +265,17 @@ class PageView @JvmOverloads constructor(
             performClick()
         }
         return true
+    }
+
+    override fun onAttachedToWindow() {
+        super.onAttachedToWindow()
+        postDelayed(object : Runnable {
+            override fun run() {
+                cursorVisible = !cursorVisible
+                if (visibility == VISIBLE && cursorBlockIndex >= 0) invalidate()
+                postDelayed(this, 530)
+            }
+        }, 530)
     }
 
     override fun performClick(): Boolean {
