@@ -46,6 +46,7 @@ class PageView @JvmOverloads constructor(
     private var pinchAnchorPage = 0
     private var pinchAnchorFrac = 0f
     private var pinchFocusY = 0f
+    private var pinchFocusX = 0f
     private var pinchStartScroll = 0f
     var headerText: String = ""
     var footerText: String = ""
@@ -235,6 +236,7 @@ class PageView @JvmOverloads constructor(
                     val pageH0 = res.pageHeightPt * s0
                     val cols0 = targetColumns(pageW0)
                     pinchFocusY = detector.focusY
+                    pinchFocusX = detector.focusX
                     val contentY = scrollOffsetY + pinchFocusY - 4f
                     val row = (contentY / (pageH0 + 4f)).toInt().coerceAtLeast(0)
                     pinchAnchorFrac = ((contentY - row * (pageH0 + 4f)) / pageH0)
@@ -260,13 +262,24 @@ class PageView @JvmOverloads constructor(
                 val res = result ?: return true
                 zoom = (zoom * detector.scaleFactor).coerceIn(0.22f, 3f)
                 pinchZoom = zoom
-                if (zoom <= 1f) panX = 0f
                 frozenCols = null
                 val newS = scale()
                 val newPageW = res.pageWidthPt * newS
                 val newPageH = res.pageHeightPt * newS
                 val newCols = targetColumns(newPageW)
                 val newRow = pinchAnchorPage / newCols
+                // Halaman jangkar tetap di titik jari secara mendatar juga,
+                // tidak melompat saat pindah kolom 2 -> 3 -> 4.
+                val anchorCol = pinchAnchorPage % newCols
+                val gridW = newCols * newPageW + (newCols - 1) * 4f
+                val desiredStart = pinchFocusX -
+                    (anchorCol * (newPageW + 4f) + newPageW / 2f)
+                panX = if (gridW <= width) {
+                    (desiredStart - (width - gridW) / 2f)
+                        .coerceIn(-(width - gridW) / 2f, (width - gridW) / 2f)
+                } else {
+                    desiredStart - (width - gridW) / 2f
+                }
                 scrollOffsetY = if (kotlin.math.abs(zoom - pinchStartZoom) < 0.01f) {
                     // Zoom kembali ke ukuran awal cubit: posisi persis semula.
                     pinchStartScroll
@@ -346,7 +359,7 @@ class PageView @JvmOverloads constructor(
         val pageH = res.pageHeightPt * s
         val cols = columns(pageW)
         val gridW = cols * pageW + (cols - 1) * 4f
-        val startLeft = if (cols > 1) (width - gridW) / 2f else (width - pageW) / 2f + panX
+        val startLeft = if (cols > 1) (width - gridW) / 2f + panX else (width - pageW) / 2f + panX
         var left = startLeft
         var top = 4f - scrollOffsetY
         var column = 0
@@ -623,7 +636,7 @@ class PageView @JvmOverloads constructor(
         val pageH = res.pageHeightPt * s
         val cols = columns(pageW)
         val gridW = cols * pageW + (cols - 1) * 4f
-        val startLeft = if (cols > 1) (width - gridW) / 2f else (width - pageW) / 2f + panX
+        val startLeft = if (cols > 1) (width - gridW) / 2f + panX else (width - pageW) / 2f + panX
         var left = startLeft
         var top = 4f - scrollOffsetY
         var column = 0
