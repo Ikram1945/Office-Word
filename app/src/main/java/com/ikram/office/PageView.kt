@@ -136,7 +136,9 @@ class PageView @JvmOverloads constructor(
     private val scroller = OverScroller(context)
     private var velocityTracker: VelocityTracker? = null
     var onZoomChanged: ((Int) -> Unit)? = null
-    private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.LINEAR_TEXT_FLAG).apply {
+        hinting = Paint.HINTING_OFF
+    }
     private val bitmapCache = HashMap<Int, android.graphics.Bitmap>()
     private val decoding = HashSet<Int>()
 
@@ -267,21 +269,26 @@ class PageView @JvmOverloads constructor(
             canvas.drawRect(left + 2f, top + 4f, left + pageW + 2f, top + pageH + 4f, shadowPaint)
             canvas.drawRect(left, top, left + pageW, top + pageH, pagePaint)
             canvas.drawRect(left, top, left + pageW, top + pageH, borderPaint)
+            // Gambar isi halaman dalam satuan pt asli lalu skala kanvasnya.
+            // Cara ini posisi huruf stabil saat zoom, tidak bergeser-geser.
+            canvas.save()
+            canvas.translate(left, top)
+            canvas.scale(s, s)
 
             if (headerText.isNotEmpty()) {
                 paint.color = Color.GRAY
-                paint.textSize = 9f * s
+                paint.textSize = 9f
                 paint.typeface = android.graphics.Typeface.create(android.graphics.Typeface.SERIF, android.graphics.Typeface.ITALIC)
                 paint.textAlign = Paint.Align.CENTER
-                canvas.drawText(headerText, left + pageW / 2f, top + 30f * s, paint)
+                canvas.drawText(headerText, res.pageWidthPt / 2f, 30f, paint)
                 paint.textAlign = Paint.Align.LEFT
             }
             if (footerText.isNotEmpty()) {
                 paint.color = Color.GRAY
-                paint.textSize = 9f * s
+                paint.textSize = 9f
                 paint.typeface = android.graphics.Typeface.create(android.graphics.Typeface.SERIF, android.graphics.Typeface.ITALIC)
                 paint.textAlign = Paint.Align.CENTER
-                canvas.drawText(footerText, left + pageW / 2f, top + pageH - 24f * s, paint)
+                canvas.drawText(footerText, res.pageWidthPt / 2f, res.pageHeightPt - 24f, paint)
                 paint.textAlign = Paint.Align.LEFT
             }
 
@@ -294,18 +301,15 @@ class PageView @JvmOverloads constructor(
                     requestBitmap(image.block)
                     paint.color = Color.rgb(240, 240, 240)
                     canvas.drawRect(
-                        left + image.x * s, top + image.y * s,
-                        left + (image.x + image.width) * s,
-                        top + (image.y + image.height) * s, paint
+                        image.x, image.y,
+                        image.x + image.width, image.y + image.height, paint
                     )
                     paint.color = Color.BLACK
                     continue
                 }
                 val rect = RectF(
-                    left + image.x * s,
-                    top + image.y * s,
-                    left + (image.x + image.width) * s,
-                    top + (image.y + image.height) * s
+                    image.x, image.y,
+                    image.x + image.width, image.y + image.height
                 )
                 canvas.drawBitmap(bitmap, null, rect, paint)
             }
@@ -321,10 +325,10 @@ class PageView @JvmOverloads constructor(
                         val first = line.segments.first()
                         val lineWidth = line.segments.sumOf { it.width.toDouble() }.toFloat()
                         paint.color = Color.rgb(190, 190, 190)
-                        val barH = max(1.5f, line.height * s * 0.45f)
+                        val barH = line.height * 0.45f
                         canvas.drawRect(
-                            left + first.x * s, top + line.y * s - barH,
-                            left + (first.x + lineWidth) * s, top + line.y * s,
+                            first.x, line.y - barH,
+                            first.x + lineWidth, line.y,
                             paint
                         )
                         paint.color = Color.BLACK
@@ -332,12 +336,12 @@ class PageView @JvmOverloads constructor(
                     continue
                 }
                 for (segment in line.segments) {
-                    paint.textSize = segment.sizePt * s
+                    paint.textSize = segment.sizePt
                     paint.typeface = LayoutEngine.typefaceFor(
                         Run(segment.text, segment.bold, segment.italic, segment.underline, segment.sizePt, segment.font)
                     )
                     paint.isUnderlineText = segment.underline
-                    canvas.drawText(segment.text, left + segment.x * s, top + line.y * s, paint)
+                    canvas.drawText(segment.text, segment.x, line.y, paint)
                 }
             }
             paint.isUnderlineText = false
@@ -350,21 +354,22 @@ class PageView @JvmOverloads constructor(
                         val segStart = segment.offsetInBlock
                         val segEnd = segStart + segment.text.length
                         if (cursorOffset in segStart..segEnd) {
-                            paint.textSize = segment.sizePt * s
+                            paint.textSize = segment.sizePt
                             paint.typeface = LayoutEngine.typefaceFor(
                                 Run(segment.text, segment.bold, segment.italic, segment.underline, segment.sizePt, segment.font)
                             )
                             val before = segment.text.substring(0, cursorOffset - segStart)
-                            val cx = left + segment.x * s + paint.measureText(before)
-                            val cy = top + line.y * s
+                            val cx = segment.x + paint.measureText(before)
+                            val cy = line.y
                             paint.color = Color.rgb(43, 87, 154)
-                            paint.strokeWidth = 2f
-                            canvas.drawLine(cx, cy - segment.sizePt * s, cx, cy + 3f * s, paint)
+                            paint.strokeWidth = 2f / s
+                            canvas.drawLine(cx, cy - segment.sizePt, cx, cy + 3f, paint)
                             paint.color = Color.BLACK
                         }
                     }
                 }
             }
+            canvas.restore()
             column++
             if (column >= cols) {
                 column = 0
