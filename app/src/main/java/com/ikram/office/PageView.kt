@@ -100,7 +100,12 @@ class PageView @JvmOverloads constructor(
     var onZoomChanged: ((Int) -> Unit)? = null
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val pagePaint = Paint().apply { color = Color.WHITE }
-    private val shadowPaint = Paint().apply { color = Color.rgb(180, 180, 180) }
+    private val shadowPaint = Paint().apply { color = Color.rgb(0, 0, 0) }
+    private val borderPaint = Paint().apply {
+        color = Color.rgb(120, 120, 120)
+        style = Paint.Style.STROKE
+        strokeWidth = 1f
+    }
 
     private val scaleDetector = ScaleGestureDetector(
         context,
@@ -147,7 +152,7 @@ class PageView @JvmOverloads constructor(
 
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
-        canvas.drawColor(Color.rgb(231, 230, 230))
+        canvas.drawColor(Color.rgb(38, 38, 38))
         val res = result ?: return
         val s = scale()
         val pageW = res.pageWidthPt * s
@@ -160,13 +165,14 @@ class PageView @JvmOverloads constructor(
         var column = 0
 
         for (page in res.pages) {
-            canvas.drawRect(left + 3f, top + 3f, left + pageW + 3f, top + pageH + 3f, shadowPaint)
+            canvas.drawRect(left + 2f, top + 4f, left + pageW + 2f, top + pageH + 4f, shadowPaint)
             canvas.drawRect(left, top, left + pageW, top + pageH, pagePaint)
+            canvas.drawRect(left, top, left + pageW, top + pageH, borderPaint)
 
             if (headerText.isNotEmpty()) {
                 paint.color = Color.GRAY
                 paint.textSize = 9f * s
-                paint.typeface = android.graphics.Typeface.DEFAULT
+                paint.typeface = android.graphics.Typeface.create(android.graphics.Typeface.SERIF, android.graphics.Typeface.ITALIC)
                 paint.textAlign = Paint.Align.CENTER
                 canvas.drawText(headerText, left + pageW / 2f, top + 30f * s, paint)
                 paint.textAlign = Paint.Align.LEFT
@@ -174,7 +180,7 @@ class PageView @JvmOverloads constructor(
             if (footerText.isNotEmpty()) {
                 paint.color = Color.GRAY
                 paint.textSize = 9f * s
-                paint.typeface = android.graphics.Typeface.DEFAULT
+                paint.typeface = android.graphics.Typeface.create(android.graphics.Typeface.SERIF, android.graphics.Typeface.ITALIC)
                 paint.textAlign = Paint.Align.CENTER
                 canvas.drawText(footerText, left + pageW / 2f, top + pageH - 24f * s, paint)
                 paint.textAlign = Paint.Align.LEFT
