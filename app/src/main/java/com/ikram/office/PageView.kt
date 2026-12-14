@@ -262,20 +262,7 @@ class PageView @JvmOverloads constructor(
 
             override fun onScale(detector: ScaleGestureDetector): Boolean {
                 val res = result ?: return true
-                val newZoom = (zoom * detector.scaleFactor).coerceIn(0.22f, 3f)
-                val res0 = result
-                if (res0 != null) {
-                    val oldColsAnim = targetColumns(res0.pageWidthPt * scale())
-                    val newScaleAnim = (width - 24f) / res0.pageWidthPt * newZoom
-                    val newColsAnim = if (newZoom >= 0.55f) 1 else max(
-                        1, ((width - 16f) / (res0.pageWidthPt * newScaleAnim + 4f)).toInt()
-                    )
-                    if (newColsAnim != oldColsAnim) {
-                        animFromPositions = capturePositions(oldColsAnim)
-                        animStartTime = System.currentTimeMillis()
-                    }
-                }
-                zoom = newZoom
+                zoom = (zoom * detector.scaleFactor).coerceIn(0.22f, 3f)
                 pinchZoom = zoom
                 frozenCols = null
                 val newS = scale()
@@ -431,20 +418,6 @@ class PageView @JvmOverloads constructor(
             }
             val targetLeft = left
             val targetTop = top
-            val animFrom = animFromPositions
-            if (animFrom != null) {
-                val elapsed = System.currentTimeMillis() - animStartTime
-                val t = (elapsed / 250f).coerceIn(0f, 1f)
-                val eased = 1f - (1f - t) * (1f - t)
-                val from = animFrom[pageIndex]
-                if (from != null && t < 1f) {
-                    left = from.first + (targetLeft - from.first) * eased
-                    top = from.second + (targetTop - from.second) * eased
-                    postInvalidateOnAnimation()
-                } else if (t >= 1f) {
-                    animFromPositions = null
-                }
-            }
             if (zoom < 0.55f || scaling) {
                 var bitmap = pageBitmaps[pageIndex]
                 if (bitmap == null) {
