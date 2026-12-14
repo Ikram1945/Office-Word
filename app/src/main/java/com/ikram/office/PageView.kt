@@ -42,6 +42,7 @@ class PageView @JvmOverloads constructor(
     private var frozenCols: Int? = null
     private var pinchStartZoom = 1f
     private var pinchZoom = 1f
+    private var scaling = false
     var headerText: String = ""
     var footerText: String = ""
     var onBlockTap: ((Int) -> Unit)? = null
@@ -206,26 +207,12 @@ class PageView @JvmOverloads constructor(
                 }
                 pinchStartZoom = zoom
                 pinchZoom = zoom
-                pivotX = detector.focusX
-                pivotY = detector.focusY
-                setLayerType(LAYER_TYPE_HARDWARE, null)
+                scaling = true
                 return true
             }
 
             override fun onScaleEnd(detector: ScaleGestureDetector) {
-                // Cubit selesai: terapkan zoom ke model, reset transform view.
-                val ratio = pinchZoom / pinchStartZoom
-                if (ratio != 1f) {
-                    val focusX = detector.focusX
-                    val focusY = detector.focusY
-                    scrollOffsetY = (scrollOffsetY + focusY) * ratio - focusY
-                    panX = focusX - (focusX - panX) * ratio
-                }
-                zoom = pinchZoom
-                if (zoom <= 1f) panX = 0f
-                scaleX = 1f
-                scaleY = 1f
-                setLayerType(LAYER_TYPE_NONE, null)
+                scaling = false
                 // Kolom dibekukan selama cubit; saat dilepas susunan berubah
                 // (mis. 1 -> 3 kolom). Tanpa koreksi, scrollOffsetY lama bisa
                 // jauh melewati akhir dokumen dan layar jadi kosong, atau
@@ -261,16 +248,24 @@ class PageView @JvmOverloads constructor(
             }
 
             override fun onScale(detector: ScaleGestureDetector): Boolean {
-                // Selama cubit, yang diskala hanya tampilan yang sudah
-                // tergambar (GPU), teks tidak digambar ulang tiap frame.
-                // Ini yang membuat zoom terasa alami dan tidak tersendak.
-                pinchZoom = (pinchZoom * detector.scaleFactor).coerceIn(0.3f, 3f)
-                val viewScale = pinchZoom / pinchStartZoom
-                pivotX = detector.focusX
-                pivotY = detector.focusY
-                scaleX = viewScale
-                scaleY = viewScale
-                onZoomChanged?.invoke((pinchZoom * 100).toInt())
+                // Layout langsung mengisi ulang selama cubit, seperti
+                // OfficeSuite: kolom bertambah saat halaman mengecil.
+                // Yang digambar bitmap halaman, jadi tetap ringan.
+                val oldZoom = zoom
+                zoom = (zoom * detector.scaleFactor).coerceIn(0.3f, 3f)
+                pinchZoom = zoom
+                val ratio = zoom / oldZoom
+                if (ratio != 1f) {
+                    val focusX = detector.focusX
+                    val focusY = detector.focusY
+                    scrollOffsetY = (scrollOffsetY + focusY) * ratio - focusY
+                    panX = focusX - (focusX - panX) * ratio
+                }
+                if (zoom <= 1f) panX = 0f
+                frozenCols = null
+                scrollOffsetY = scrollOffsetY.coerceIn(0f, max(0f, contentHeight() - height))
+                onZoomChanged?.invoke((zoom * 100).toInt())
+                invalidate()
                 return true
             }
         }
@@ -357,7 +352,7 @@ class PageView @JvmOverloads constructor(
                 }
                 continue
             }
-            if (zoom < 0.55f) {
+            if (zoom < 0.55f || scaling) {
                 var bitmap = pageBitmaps[pageIndex]
                 if (bitmap == null) {
                     bitmap = renderPageBitmap(page, res, s)
