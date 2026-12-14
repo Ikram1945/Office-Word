@@ -262,23 +262,18 @@ class PageView @JvmOverloads constructor(
 
             override fun onScale(detector: ScaleGestureDetector): Boolean {
                 val res = result ?: return true
-                // Jangkar ke halaman di bawah jari sebelum zoom berubah,
-                // lalu tempatkan halaman yang sama di titik jari sesudahnya.
-                // Ini mencegah halaman bergerak sendiri saat kolom berubah.
+                // Jangkar ke bagian atas layar, bukan titik jari yang
+                // bergerak-gerak selama cubit. Halaman teratas tetap
+                // di posisi yang sama, hanya ukurannya berubah.
                 val oldS = scale()
                 val oldPageW = res.pageWidthPt * oldS
                 val oldPageH = res.pageHeightPt * oldS
                 val oldCols = targetColumns(oldPageW)
-                val contentY = scrollOffsetY + detector.focusY - 4f
+                val contentY = scrollOffsetY - 4f
                 val row = (contentY / (oldPageH + 4f)).toInt().coerceAtLeast(0)
                 val frac = ((contentY - row * (oldPageH + 4f)) / oldPageH)
                     .coerceIn(0f, 1f)
-                val oldGridW = oldCols * oldPageW + (oldCols - 1) * 4f
-                val oldStartLeft = if (oldCols > 1) (width - oldGridW) / 2f
-                else (width - oldPageW) / 2f + panX
-                val col = ((detector.focusX - oldStartLeft) / (oldPageW + 4f))
-                    .toInt().coerceIn(0, oldCols - 1)
-                val anchorPage = (row * oldCols + col)
+                val anchorPage = (row * oldCols)
                     .coerceIn(0, res.pages.lastIndex)
 
                 zoom = (zoom * detector.scaleFactor).coerceIn(0.22f, 3f)
@@ -291,8 +286,7 @@ class PageView @JvmOverloads constructor(
                 val newPageH = res.pageHeightPt * newS
                 val newCols = targetColumns(newPageW)
                 val newRow = anchorPage / newCols
-                scrollOffsetY = (4f + newRow * (newPageH + 4f) +
-                    frac * newPageH - detector.focusY)
+                scrollOffsetY = (4f + newRow * (newPageH + 4f) + frac * newPageH)
                     .coerceIn(0f, max(0f, contentHeight() - height))
                 onZoomChanged?.invoke((zoom * 100).toInt())
                 invalidate()
