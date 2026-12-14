@@ -46,6 +46,7 @@ class PageView @JvmOverloads constructor(
     private var pinchAnchorPage = 0
     private var pinchAnchorFrac = 0f
     private var pinchFocusY = 0f
+    private var pinchStartScroll = 0f
     var headerText: String = ""
     var footerText: String = ""
     var onBlockTap: ((Int) -> Unit)? = null
@@ -223,6 +224,7 @@ class PageView @JvmOverloads constructor(
                 }
                 pinchStartZoom = zoom
                 pinchZoom = zoom
+                pinchStartScroll = scrollOffsetY
                 scaling = true
                 // Catat halaman dan titiknya di bawah jari sekali saja
                 // di awal cubit. Titik ini tidak berubah selama cubit,
@@ -265,9 +267,14 @@ class PageView @JvmOverloads constructor(
                 val newPageH = res.pageHeightPt * newS
                 val newCols = targetColumns(newPageW)
                 val newRow = pinchAnchorPage / newCols
-                scrollOffsetY = (4f + newRow * (newPageH + 4f) +
-                    pinchAnchorFrac * newPageH - pinchFocusY)
-                    .coerceIn(0f, max(0f, contentHeight() - height))
+                scrollOffsetY = if (kotlin.math.abs(zoom - pinchStartZoom) < 0.01f) {
+                    // Zoom kembali ke ukuran awal cubit: posisi persis semula.
+                    pinchStartScroll
+                } else {
+                    (4f + newRow * (newPageH + 4f) +
+                        pinchAnchorFrac * newPageH - pinchFocusY)
+                        .coerceIn(0f, max(0f, contentHeight() - height))
+                }
                 onZoomChanged?.invoke((zoom * 100).toInt())
                 invalidate()
                 return true
