@@ -40,6 +40,8 @@ class PageView @JvmOverloads constructor(
     private val pageBitmaps = HashMap<Int, android.graphics.Bitmap>()
     private var pageBitmapZoom = -1f
     private var frozenCols: Int? = null
+    private var pinchStartZoom = 1f
+    private var pinchZoom = 1f
     var headerText: String = ""
     var footerText: String = ""
     var onBlockTap: ((Int) -> Unit)? = null
@@ -202,29 +204,73 @@ class PageView @JvmOverloads constructor(
                 if (res != null) {
                     frozenCols = targetColumns(res.pageWidthPt * scale())
                 }
+                pinchStartZoom = zoom
+                pinchZoom = zoom
+                pivotX = detector.focusX
+                pivotY = detector.focusY
+                setLayerType(LAYER_TYPE_HARDWARE, null)
                 return true
             }
 
             override fun onScaleEnd(detector: ScaleGestureDetector) {
-                frozenCols = null
-                invalidate()
-            }
-
-            override fun onScale(detector: ScaleGestureDetector): Boolean {
-                val oldZoom = zoom
-                zoom = (zoom * detector.scaleFactor).coerceIn(0.3f, 3f)
-                val ratio = zoom / oldZoom
+                // Cubit selesai: terapkan zoom ke model, reset transform view.
+                val ratio = pinchZoom / pinchStartZoom
                 if (ratio != 1f) {
-                    // Titik di bawah jari tetap di tempatnya, halaman tidak meleset.
                     val focusX = detector.focusX
                     val focusY = detector.focusY
                     scrollOffsetY = (scrollOffsetY + focusY) * ratio - focusY
                     panX = focusX - (focusX - panX) * ratio
                 }
+                zoom = pinchZoom
                 if (zoom <= 1f) panX = 0f
-                scrollOffsetY = scrollOffsetY.coerceIn(0f, max(0f, contentHeight() - height))
-                onZoomChanged?.invoke((zoom * 100).toInt())
+                scaleX = 1f
+                scaleY = 1f
+                setLayerType(LAYER_TYPE_NONE, null)
+                // Kolom dibekukan selama cubit; saat dilepas susunan berubah
+                // (mis. 1 -> 3 kolom). Tanpa koreksi, scrollOffsetY lama bisa
+                // jauh melewati akhir dokumen dan layar jadi kosong, atau
+                // posisi bacaan melompat ke halaman lain. Jangkar ke halaman
+                // di bawah jari, lalu hitung ulang scroll untuk susunan baru.
+                val res = result
+                val frozen = frozenCols
+                if (res != null && frozen != null && res.pages.isNotEmpty()) {
+                    val s = scale()
+                    val pageW = res.pageWidthPt * s
+                    val pageH = res.pageHeightPt * s
+                    val focusY = detector.focusY
+                    val contentY = scrollOffsetY + focusY - 16f
+                    val row = (contentY / (pageH + 16f)).toInt().coerceAtLeast(0)
+                    val frac = ((contentY - row * (pageH + 16f)) / pageH)
+                        .coerceIn(0f, 1f)
+                    val gridW = frozen * pageW + (frozen - 1) * 12f
+                    val startLeft = if (frozen > 1) (width - gridW) / 2f
+                    else (width - pageW) / 2f + panX
+                    val col = ((detector.focusX - startLeft) / (pageW + 12f))
+                        .toInt().coerceIn(0, frozen - 1)
+                    val anchorPage = (row * frozen + col)
+                        .coerceIn(0, res.pages.lastIndex)
+                    frozenCols = null
+                    val newRow = anchorPage / targetColumns(pageW)
+                    scrollOffsetY = (16f + newRow * (pageH + 16f) +
+                        frac * pageH - focusY)
+                        .coerceIn(0f, max(0f, contentHeight() - height))
+                } else {
+                    frozenCols = null
+                }
                 invalidate()
+            }
+
+            override fun onScale(detector: ScaleGestureDetector): Boolean {
+                // Selama cubit, yang diskala hanya tampilan yang sudah
+                // tergambar (GPU), teks tidak digambar ulang tiap frame.
+                // Ini yang membuat zoom terasa alami dan tidak tersendak.
+                pinchZoom = (pinchZoom * detector.scaleFactor).coerceIn(0.3f, 3f)
+                val viewScale = pinchZoom / pinchStartZoom
+                pivotX = detector.focusX
+                pivotY = detector.focusY
+                scaleX = viewScale
+                scaleY = viewScale
+                onZoomChanged?.invoke((pinchZoom * 100).toInt())
                 return true
             }
         }
@@ -566,11 +612,20 @@ class PageView @JvmOverloads constructor(
         var left = startLeft
         var top = 16f - scrollOffsetY
         var column = 0
-        for (page in res.pages) {
+        for ((pageIndex, page) in res.pages.withIndex()) {
             if (tapY in top..(top + pageH) && tapX in left..(left + pageW)) {
                 if (zoom < 0.55f) {
+                    // Zoom masuk ke halaman yang diketuk: scroll harus
+                    // dihitung ulang dalam skala baru, kalau tidak posisi
+                    // lama (skala kecil) mendarat di halaman yang jauh
+                    // lebih awal.
+                    val frac = ((tapY - top) / pageH).coerceIn(0f, 1f)
                     zoom = 1f
                     panX = 0f
+                    val newPageH = res.pageHeightPt * scale()
+                    scrollOffsetY = (16f + pageIndex * (newPageH + 16f) +
+                        frac * newPageH - tapY)
+                        .coerceIn(0f, max(0f, contentHeight() - height))
                     onZoomChanged?.invoke(100)
                     invalidate()
                     return
