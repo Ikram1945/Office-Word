@@ -227,9 +227,6 @@ class PageView @JvmOverloads constructor(
                 pinchZoom = zoom
                 pinchStartScroll = scrollOffsetY
                 scaling = true
-                pivotX = detector.focusX
-                pivotY = detector.focusY
-                setLayerType(LAYER_TYPE_HARDWARE, null)
                 // Catat halaman dan titiknya di bawah jari sekali saja
                 // di awal cubit. Titik ini tidak berubah selama cubit,
                 // jadi halaman tidak bergeser naik-turun.
@@ -257,41 +254,42 @@ class PageView @JvmOverloads constructor(
 
             override fun onScaleEnd(detector: ScaleGestureDetector) {
                 scaling = false
-                zoom = pinchZoom
-                if (zoom <= 1f) panX = 0f
-                scaleX = 1f
-                scaleY = 1f
-                setLayerType(LAYER_TYPE_NONE, null)
-                val res = result
-                if (res != null && res.pages.isNotEmpty()) {
-                    val newS = scale()
-                    val newPageW = res.pageWidthPt * newS
-                    val newPageH = res.pageHeightPt * newS
-                    val newCols = targetColumns(newPageW)
-                    val newRow = pinchAnchorPage / newCols
-                    scrollOffsetY = if (kotlin.math.abs(zoom - pinchStartZoom) < 0.01f) {
-                        pinchStartScroll
-                    } else {
-                        (4f + newRow * (newPageH + 4f) +
-                            pinchAnchorFrac * newPageH - pinchFocusY)
-                            .coerceIn(0f, max(0f, contentHeight() - height))
-                    }
-                }
                 frozenCols = null
                 invalidate()
             }
 
             override fun onScale(detector: ScaleGestureDetector): Boolean {
-                // Cara AndroidPdfViewer: satu sistem koordinat kontinu,
-                // zoom adalah skala di sekitar titik fokus. Layout tidak
-                // disusun ulang selama cubit, jadi tidak ada geser/lompat.
-                pinchZoom = (pinchZoom * detector.scaleFactor).coerceIn(0.22f, 3f)
-                val viewScale = pinchZoom / pinchStartZoom
-                pivotX = pinchFocusX
-                pivotY = pinchFocusY
-                scaleX = viewScale
-                scaleY = viewScale
-                onZoomChanged?.invoke((pinchZoom * 100).toInt())
+                val res = result ?: return true
+                zoom = (zoom * detector.scaleFactor).coerceIn(0.22f, 3f)
+                pinchZoom = zoom
+                frozenCols = null
+                val newS = scale()
+                val newPageW = res.pageWidthPt * newS
+                val newPageH = res.pageHeightPt * newS
+                val newCols = targetColumns(newPageW)
+                val newRow = pinchAnchorPage / newCols
+                // Halaman jangkar tetap di titik jari secara mendatar juga,
+                // tidak melompat saat pindah kolom 2 -> 3 -> 4.
+                val anchorCol = pinchAnchorPage % newCols
+                val gridW = newCols * newPageW + (newCols - 1) * 4f
+                val desiredStart = pinchFocusX -
+                    (anchorCol * (newPageW + 4f) + newPageW / 2f)
+                panX = if (gridW <= width) {
+                    (desiredStart - (width - gridW) / 2f)
+                        .coerceIn(-(width - gridW) / 2f, (width - gridW) / 2f)
+                } else {
+                    desiredStart - (width - gridW) / 2f
+                }
+                scrollOffsetY = if (kotlin.math.abs(zoom - pinchStartZoom) < 0.01f) {
+                    // Zoom kembali ke ukuran awal cubit: posisi persis semula.
+                    pinchStartScroll
+                } else {
+                    (4f + newRow * (newPageH + 4f) +
+                        pinchAnchorFrac * newPageH - pinchFocusY)
+                        .coerceIn(0f, max(0f, contentHeight() - height))
+                }
+                onZoomChanged?.invoke((zoom * 100).toInt())
+                invalidate()
                 return true
             }
         }
@@ -361,7 +359,7 @@ class PageView @JvmOverloads constructor(
         val pageH = res.pageHeightPt * s
         val cols = columns(pageW)
         val gridW = cols * pageW + (cols - 1) * 4f
-        val startLeft = if (cols > 1) (width - gridW) / 2f else (width - pageW) / 2f + panX
+        val startLeft = if (cols > 1) (width - gridW) / 2f + panX else (width - pageW) / 2f + panX
         var left = startLeft
         var top = 4f - scrollOffsetY
         var column = 0
@@ -387,7 +385,7 @@ class PageView @JvmOverloads constructor(
                 }
                 continue
             }
-            if (zoom < 0.55f) {
+            if (zoom < 0.55f || scaling) {
                 var bitmap = pageBitmaps[pageIndex]
                 if (bitmap == null) {
                     bitmap = renderPageBitmap(page, res, s)
@@ -638,7 +636,7 @@ class PageView @JvmOverloads constructor(
         val pageH = res.pageHeightPt * s
         val cols = columns(pageW)
         val gridW = cols * pageW + (cols - 1) * 4f
-        val startLeft = if (cols > 1) (width - gridW) / 2f else (width - pageW) / 2f + panX
+        val startLeft = if (cols > 1) (width - gridW) / 2f + panX else (width - pageW) / 2f + panX
         var left = startLeft
         var top = 4f - scrollOffsetY
         var column = 0
