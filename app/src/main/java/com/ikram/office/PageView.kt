@@ -318,23 +318,6 @@ class PageView @JvmOverloads constructor(
             for (line in page.lines) {
                 val lineTop = top + (line.y - line.height) * s
                 if (lineTop > height || top + line.y * s < 0) continue
-                if (zoom < 0.55f) {
-                    // Zoom jauh: teks terlalu kecil untuk dibaca dan berat
-                    // digambar, jadi tampil sebagai garis abu-abu stabil.
-                    if (line.segments.isNotEmpty()) {
-                        val first = line.segments.first()
-                        val lineWidth = line.segments.sumOf { it.width.toDouble() }.toFloat()
-                        paint.color = Color.rgb(190, 190, 190)
-                        val barH = line.height * 0.45f
-                        canvas.drawRect(
-                            first.x, line.y - barH,
-                            first.x + lineWidth, line.y,
-                            paint
-                        )
-                        paint.color = Color.BLACK
-                    }
-                    continue
-                }
                 for (segment in line.segments) {
                     paint.textSize = segment.sizePt
                     paint.typeface = LayoutEngine.typefaceFor(
