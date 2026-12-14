@@ -14,6 +14,8 @@ import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputConnection
 import android.view.inputmethod.InputMethodManager
 import android.view.ScaleGestureDetector
+import android.view.VelocityTracker
+import android.widget.OverScroller
 import android.view.View
 import kotlin.math.max
 
@@ -102,6 +104,8 @@ class PageView @JvmOverloads constructor(
     private var downX = 0f
     private var downY = 0f
     private var downTime = 0L
+    private val scroller = OverScroller(context)
+    private var velocityTracker: VelocityTracker? = null
     var onZoomChanged: ((Int) -> Unit)? = null
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val bitmapCache = HashMap<Int, android.graphics.Bitmap>()
@@ -286,6 +290,10 @@ class PageView @JvmOverloads constructor(
         scaleDetector.onTouchEvent(event)
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
+                scroller.forceFinished(true)
+                velocityTracker?.recycle()
+                velocityTracker = VelocityTracker.obtain()
+                velocityTracker?.addMovement(event)
                 lastTouchX = event.x
                 lastTouchY = event.y
                 downX = event.x
@@ -293,6 +301,7 @@ class PageView @JvmOverloads constructor(
                 downTime = event.eventTime
             }
             MotionEvent.ACTION_MOVE -> {
+                velocityTracker?.addMovement(event)
                 if (event.pointerCount == 1 && !scaleDetector.isInProgress) {
                     val dx = event.x - lastTouchX
                     val dy = event.y - lastTouchY
@@ -318,8 +327,32 @@ class PageView @JvmOverloads constructor(
                 val duration = event.eventTime - downTime
                 if (moved < 24f && duration < 400 && !scaleDetector.isInProgress) {
                     handleTap(event.x, event.y)
+                } else if (!scaleDetector.isInProgress) {
+                    // Lemparan jari: halaman meluncur lalu melambat sendiri.
+                    velocityTracker?.addMovement(event)
+                    velocityTracker?.computeCurrentVelocity(1000)
+                    val velocityY = velocityTracker?.yVelocity ?: 0f
+                    val velocityX = velocityTracker?.xVelocity ?: 0f
+                    val maxScroll = max(0f, contentHeight() - height)
+                    val limitX = if (zoom > 1f) {
+                        val res0 = result
+                        if (res0 != null) max(0f, (res0.pageWidthPt * scale() - width) / 2f + 24f) else 0f
+                    } else 0f
+                    scroller.fling(
+                        panX.toInt(), scrollOffsetY.toInt(),
+                        velocityX.toInt(), (-velocityY).toInt(),
+                        (-limitX).toInt(), limitX.toInt(),
+                        0, maxScroll.toInt()
+                    )
+                    invalidate()
                 }
+                velocityTracker?.recycle()
+                velocityTracker = null
                 performClick()
+            }
+            MotionEvent.ACTION_CANCEL -> {
+                velocityTracker?.recycle()
+                velocityTracker = null
             }
         }
         return true
@@ -392,6 +425,14 @@ class PageView @JvmOverloads constructor(
                 postDelayed(this, 530)
             }
         }, 530)
+    }
+
+    override fun computeScroll() {
+        if (scroller.computeScrollOffset()) {
+            panX = scroller.currX.toFloat()
+            scrollOffsetY = scroller.currY.toFloat()
+            invalidate()
+        }
     }
 
     override fun performClick(): Boolean {
