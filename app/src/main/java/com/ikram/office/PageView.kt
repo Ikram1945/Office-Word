@@ -31,9 +31,14 @@ class PageView @JvmOverloads constructor(
     var result: LayoutEngine.Result? = null
         set(value) {
             field = value
+            pageBitmaps.clear()
             requestLayout()
             invalidate()
         }
+
+    // Cache gambar halaman untuk zoom jauh: scroll tinggal menempel bitmap.
+    private val pageBitmaps = HashMap<Int, android.graphics.Bitmap>()
+    private var pageBitmapZoom = -1f
     var headerText: String = ""
     var footerText: String = ""
     var onBlockTap: ((Int) -> Unit)? = null
@@ -254,8 +259,30 @@ class PageView @JvmOverloads constructor(
         var top = 16f - scrollOffsetY
         var column = 0
 
-        for (page in res.pages) {
+        if (zoom < 0.55f && kotlin.math.abs(zoom - pageBitmapZoom) > 0.02f) {
+            pageBitmaps.clear()
+            pageBitmapZoom = zoom
+        }
+        for ((pageIndex, page) in res.pages.withIndex()) {
             if (top + pageH < 0 || top > height) {
+                column++
+                if (column >= cols) {
+                    column = 0
+                    left = startLeft
+                    top += pageH + 16f
+                } else {
+                    left += pageW + 12f
+                }
+                continue
+            }
+            if (zoom < 0.55f) {
+                var bitmap = pageBitmaps[pageIndex]
+                if (bitmap == null) {
+                    bitmap = renderPageBitmap(page, res, s)
+                    if (pageBitmaps.size > 40) pageBitmaps.clear()
+                    pageBitmaps[pageIndex] = bitmap
+                }
+                canvas.drawBitmap(bitmap, left, top, paint)
                 column++
                 if (column >= cols) {
                     column = 0
@@ -362,6 +389,58 @@ class PageView @JvmOverloads constructor(
                 left += pageW + 12f
             }
         }
+    }
+
+    /** Gambar satu halaman jadi bitmap kecil untuk zoom jauh. */
+    private fun renderPageBitmap(
+        page: LayoutEngine.Page,
+        res: LayoutEngine.Result,
+        s: Float
+    ): android.graphics.Bitmap {
+        val w = max(1, (res.pageWidthPt * s).toInt())
+        val h = max(1, (res.pageHeightPt * s).toInt())
+        val bitmap = android.graphics.Bitmap.createBitmap(
+            w, h, android.graphics.Bitmap.Config.ARGB_8888
+        )
+        val canvas = Canvas(bitmap)
+        canvas.drawColor(Color.WHITE)
+        canvas.scale(s, s)
+        if (headerText.isNotEmpty()) {
+            paint.color = Color.GRAY
+            paint.textSize = 9f
+            paint.typeface = android.graphics.Typeface.create(
+                android.graphics.Typeface.SERIF, android.graphics.Typeface.ITALIC
+            )
+            paint.textAlign = Paint.Align.CENTER
+            canvas.drawText(headerText, res.pageWidthPt / 2f, 30f, paint)
+            paint.textAlign = Paint.Align.LEFT
+        }
+        for (image in page.images) {
+            val cacheKey = System.identityHashCode(image.block)
+            val imageBitmap = synchronized(bitmapCache) { bitmapCache[cacheKey] }
+            if (imageBitmap == null) {
+                requestBitmap(image.block)
+            } else {
+                canvas.drawBitmap(
+                    imageBitmap, null,
+                    RectF(image.x, image.y, image.x + image.width, image.y + image.height),
+                    paint
+                )
+            }
+        }
+        paint.color = Color.BLACK
+        for (line in page.lines) {
+            for (segment in line.segments) {
+                paint.textSize = segment.sizePt
+                paint.typeface = LayoutEngine.typefaceFor(
+                    Run(segment.text, segment.bold, segment.italic, segment.underline, segment.sizePt, segment.font)
+                )
+                paint.isUnderlineText = segment.underline
+                canvas.drawText(segment.text, segment.x, line.y, paint)
+            }
+        }
+        paint.isUnderlineText = false
+        return bitmap
     }
 
     override fun onTouchEvent(event: MotionEvent): Boolean {
