@@ -299,10 +299,6 @@ class PageView @JvmOverloads constructor(
         var top = 16f - scrollOffsetY
         var column = 0
 
-        if (zoom < 0.55f && kotlin.math.abs(zoom - pageBitmapZoom) > 0.02f) {
-            pageBitmaps.clear()
-            pageBitmapZoom = zoom
-        }
         for ((pageIndex, page) in res.pages.withIndex()) {
             if (top + pageH < 0 || top > height) {
                 column++
@@ -322,7 +318,10 @@ class PageView @JvmOverloads constructor(
                     if (pageBitmaps.size > 40) pageBitmaps.clear()
                     pageBitmaps[pageIndex] = bitmap
                 }
-                canvas.drawBitmap(bitmap, left, top, paint)
+                canvas.drawBitmap(
+                    bitmap, null,
+                    RectF(left, top, left + pageW, top + pageH), paint
+                )
                 column++
                 if (column >= cols) {
                     column = 0
