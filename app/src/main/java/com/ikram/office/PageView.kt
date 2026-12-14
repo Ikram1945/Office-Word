@@ -142,8 +142,12 @@ class PageView @JvmOverloads constructor(
 
     /** Decode semua ilustrasi di background sebelum halaman ditampilkan. */
     fun preloadBitmaps(blocks: List<Block>) {
-        for (block in blocks) {
-            if (block is Block.Image) decodeBitmap(block)
+        // Hanya beberapa ilustrasi pertama yang ditunggu; sisanya menyusul
+        // di background supaya dokumen panjang cepat terbuka.
+        val images = blocks.filterIsInstance<Block.Image>()
+        images.take(6).forEach { decodeBitmap(it) }
+        if (images.size > 6) {
+            Thread { images.drop(6).forEach { decodeBitmap(it) } }.start()
         }
     }
 
@@ -186,11 +190,19 @@ class PageView @JvmOverloads constructor(
         context,
         object : ScaleGestureDetector.SimpleOnScaleGestureListener() {
             override fun onScale(detector: ScaleGestureDetector): Boolean {
+                val oldZoom = zoom
                 zoom = (zoom * detector.scaleFactor).coerceIn(0.1f, 4f)
+                val ratio = zoom / oldZoom
+                if (ratio != 1f) {
+                    // Titik di bawah jari tetap di tempatnya, halaman tidak meleset.
+                    val focusX = detector.focusX
+                    val focusY = detector.focusY
+                    scrollOffsetY = (scrollOffsetY + focusY) * ratio - focusY
+                    panX = focusX - (focusX - panX) * ratio
+                }
                 if (zoom <= 1f) panX = 0f
                 scrollOffsetY = scrollOffsetY.coerceIn(0f, max(0f, contentHeight() - height))
                 onZoomChanged?.invoke((zoom * 100).toInt())
-                requestLayout()
                 invalidate()
                 return true
             }

@@ -18,7 +18,8 @@ object LayoutEngine {
         val italic: Boolean,
         val underline: Boolean,
         val font: String?,
-        val offsetInBlock: Int = 0
+        val offsetInBlock: Int = 0,
+        val width: Float = 0f
     )
 
     data class Line(
@@ -50,10 +51,17 @@ object LayoutEngine {
 
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
 
+    private val measureCache = HashMap<String, Float>()
+
     private fun measure(text: String, run: Run): Float {
+        val key = "${run.sizePt}|${run.bold}|${run.italic}|${run.font}|$text"
+        measureCache[key]?.let { return it }
         paint.textSize = run.sizePt
         paint.typeface = typefaceFor(run)
-        return paint.measureText(text)
+        val width = paint.measureText(text)
+        if (measureCache.size > 20000) measureCache.clear()
+        measureCache[key] = width
+        return width
     }
 
     private val typefaceCache = HashMap<String, Typeface>()
@@ -127,7 +135,7 @@ object LayoutEngine {
                     val lines = wrapParagraph(block, contentW)
                     for ((segments, lineHeight) in lines) {
                         if (y + lineHeight > contentBottom && y > top) newPage()
-                        val lineWidth = segments.sumOf { measure(it.text, segmentRun(it)).toDouble() }.toFloat()
+                        val lineWidth = segments.sumOf { it.width.toDouble() }.toFloat()
                         val startX = when (block.align) {
                             "center" -> (pageW - lineWidth) / 2f
                             "right" -> pageW - right - lineWidth
@@ -136,7 +144,7 @@ object LayoutEngine {
                         var x = startX
                         val placed = segments.map { segment ->
                             val placedSegment = segment.copy(x = x)
-                            x += measure(segment.text, segmentRun(segment))
+                            x += segment.width
                             placedSegment
                         }
                         page.lines.add(Line(placed, y + lineHeight * 0.8f, lineHeight, blockIndex))
@@ -203,7 +211,7 @@ object LayoutEngine {
                 Segment(
                     word.text, 0f, word.run.sizePt,
                     word.run.bold, word.run.italic, word.run.underline, word.run.font,
-                    word.offset
+                    word.offset, wordWidth
                 )
             )
             currentWidth += wordWidth
