@@ -39,6 +39,7 @@ class PageView @JvmOverloads constructor(
     // Cache gambar halaman untuk zoom jauh: scroll tinggal menempel bitmap.
     private val pageBitmaps = HashMap<Int, android.graphics.Bitmap>()
     private var pageBitmapZoom = -1f
+    private var frozenCols: Int? = null
     var headerText: String = ""
     var footerText: String = ""
     var onBlockTap: ((Int) -> Unit)? = null
@@ -196,6 +197,19 @@ class PageView @JvmOverloads constructor(
     private val scaleDetector = ScaleGestureDetector(
         context,
         object : ScaleGestureDetector.SimpleOnScaleGestureListener() {
+            override fun onScaleBegin(detector: ScaleGestureDetector): Boolean {
+                val res = result
+                if (res != null) {
+                    frozenCols = targetColumns(res.pageWidthPt * scale())
+                }
+                return true
+            }
+
+            override fun onScaleEnd(detector: ScaleGestureDetector) {
+                frozenCols = null
+                invalidate()
+            }
+
             override fun onScale(detector: ScaleGestureDetector): Boolean {
                 val oldZoom = zoom
                 zoom = (zoom * detector.scaleFactor).coerceIn(0.3f, 3f)
@@ -224,8 +238,34 @@ class PageView @JvmOverloads constructor(
     }
 
     private fun columns(pageW: Float): Int {
+        frozenCols?.let { return it }
+        return targetColumns(pageW)
+    }
+
+    private fun targetColumns(pageW: Float): Int {
         if (zoom >= 0.55f) return 1
         return max(1, ((width - 16f) / (pageW + 12f)).toInt())
+    }
+
+    /** Siapkan bitmap halaman zoom jauh di background agar cubit pertama tidak delay. */
+    fun prewarmPageBitmaps() {
+        post {
+            val res = result ?: return@post
+            if (width == 0) return@post
+            Thread {
+                val fit = (width - 24f) / res.pageWidthPt
+                val s = fit * 0.3f
+                for ((index, page) in res.pages.withIndex()) {
+                    if (index >= 15) break
+                    synchronized(pageBitmaps) {
+                        if (!pageBitmaps.containsKey(index)) {
+                            pageBitmaps[index] = renderPageBitmap(page, res, s)
+                        }
+                    }
+                }
+                pageBitmapZoom = 0.3f
+            }.start()
+        }
     }
 
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {

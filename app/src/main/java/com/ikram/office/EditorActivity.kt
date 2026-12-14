@@ -481,6 +481,7 @@ class EditorActivity : AppCompatActivity() {
                 layout
             }
             pageView.result = result
+            pageView.prewarmPageBitmaps()
             findViewById<android.view.View>(R.id.loadingOverlay).visibility =
                 android.view.View.GONE
             Toast.makeText(
@@ -505,6 +506,7 @@ class EditorActivity : AppCompatActivity() {
                 layout
             }
             pageView.result = result
+            pageView.prewarmPageBitmaps()
             findViewById<android.view.View>(R.id.loadingOverlay).visibility =
                 android.view.View.GONE
         }
