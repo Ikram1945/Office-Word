@@ -475,8 +475,18 @@ class EditorActivity : AppCompatActivity() {
         pageView.headerText = doc.headerText
         pageView.footerText = doc.footerText
         lifecycleScope.launch {
+            var shown = false
             val result = withContext(Dispatchers.Default) {
-                val layout = LayoutEngine.layout(doc)
+                val layout = LayoutEngine.layout(doc) { partial ->
+                    runOnUiThread {
+                        pageView.result = partial
+                        if (!shown) {
+                            shown = true
+                            findViewById<android.view.View>(R.id.loadingOverlay).visibility =
+                                android.view.View.GONE
+                        }
+                    }
+                }
                 pageView.preloadBitmaps(doc.blocks)
                 layout
             }

@@ -92,7 +92,10 @@ object LayoutEngine {
         return Typeface.create(family, style)
     }
 
-    fun layout(doc: Docx): Result {
+    fun layout(
+        doc: Docx,
+        onPartial: ((Result) -> Unit)? = null
+    ): Result {
         val pageW = doc.pageWidthPt
         val pageH = doc.pageHeightPt
         val margins = doc.marginsPt
@@ -108,6 +111,11 @@ object LayoutEngine {
         var y = top
 
         fun newPage() {
+            // Laporkan halaman awal lebih dulu supaya dokumen cepat tampil,
+            // sisanya menyusul di background seperti OfficeSuite.
+            if (onPartial != null && (pages.size == 5 || pages.size % 20 == 0)) {
+                onPartial(Result(ArrayList(pages), pageW, pageH))
+            }
             page = Page()
             pages.add(page)
             y = top
