@@ -53,6 +53,35 @@ class PageView @JvmOverloads constructor(
         isFocusableInTouchMode = true
     }
 
+    fun scrollToBlock(blockIndex: Int) {
+        val res = result ?: return
+        val s = scale()
+        val pageW = res.pageWidthPt * s
+        val pageH = res.pageHeightPt * s
+        val cols = columns(pageW)
+        var top = 16f
+        var column = 0
+        for (page in res.pages) {
+            val line = page.lines.firstOrNull { it.blockIndex == blockIndex }
+            val image = page.images.firstOrNull { it.blockIndex == blockIndex }
+            if (line != null || image != null) {
+                val yPt = line?.y ?: image!!.y
+                scrollOffsetY = (top + yPt * s - 120f).coerceIn(
+                    0f, max(0f, contentHeight() - height)
+                )
+                cursorBlockIndex = blockIndex
+                cursorOffset = 0
+                invalidate()
+                return
+            }
+            column++
+            if (column >= cols) {
+                column = 0
+                top += pageH + 16f
+            }
+        }
+    }
+
     fun showKeyboard() {
         requestFocus()
         val imm = context.getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager

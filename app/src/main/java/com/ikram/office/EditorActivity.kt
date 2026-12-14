@@ -62,7 +62,6 @@ class EditorActivity : AppCompatActivity() {
         findViewById<Button>(R.id.btnImage).setOnClickListener { pickImage() }
         findViewById<Button>(R.id.btnPageBreak).setOnClickListener { insertPageBreak() }
         findViewById<Button>(R.id.btnPdf).setOnClickListener { exportPdf() }
-        findViewById<Button>(R.id.btnViewMode).setOnClickListener { toggleViewMode() }
         val pageView = findViewById<PageView>(R.id.pageView)
         pageView.onCursor = { blockIndex, offset ->
             cursorBlock = blockIndex
@@ -108,6 +107,7 @@ class EditorActivity : AppCompatActivity() {
         recycler.layoutManager = LinearLayoutManager(this)
         recycler.adapter = editorAdapter
         recycler.setHasFixedSize(false)
+        setPageMode(true)
     }
 
     private fun selection(edit: EditText): IntRange {
@@ -117,6 +117,16 @@ class EditorActivity : AppCompatActivity() {
     }
 
     private fun toggleStyle(style: Int) {
+        cursorParagraph()?.let { paragraph ->
+            val active = paragraph.runs.any {
+                if (style == Typeface.BOLD) it.bold else it.italic
+            }
+            paragraph.runs.forEach {
+                if (style == Typeface.BOLD) it.bold = !active else it.italic = !active
+            }
+            relayoutPage()
+            return
+        }
         val edit = focused ?: return toastFocus()
         val range = selection(edit)
         if (range.isEmpty()) return
@@ -131,6 +141,12 @@ class EditorActivity : AppCompatActivity() {
     }
 
     private fun toggleUnderline() {
+        cursorParagraph()?.let { paragraph ->
+            val active = paragraph.runs.any { it.underline }
+            paragraph.runs.forEach { it.underline = !active }
+            relayoutPage()
+            return
+        }
         val edit = focused ?: return toastFocus()
         val range = selection(edit)
         if (range.isEmpty()) return
@@ -144,6 +160,13 @@ class EditorActivity : AppCompatActivity() {
     }
 
     private fun changeSize(delta: Float) {
+        cursorParagraph()?.let { paragraph ->
+            val current = paragraph.runs.firstOrNull()?.sizePt ?: 12f
+            val newSize = (current + delta).coerceIn(6f, 72f)
+            paragraph.runs.forEach { it.sizePt = newSize }
+            relayoutPage()
+            return
+        }
         val edit = focused ?: return toastFocus()
         val block = focusedBlock ?: return
         val current = block.runs.firstOrNull()?.sizePt ?: 12f
@@ -161,6 +184,15 @@ class EditorActivity : AppCompatActivity() {
     }
 
     private fun cycleAlign() {
+        cursorParagraph()?.let { paragraph ->
+            paragraph.align = when (paragraph.align) {
+                null, "left", "both" -> "center"
+                "center" -> "right"
+                else -> "left"
+            }
+            relayoutPage()
+            return
+        }
         val edit = focused ?: return toastFocus()
         val block = focusedBlock ?: return
         val next = when (block.align) {
@@ -178,11 +210,14 @@ class EditorActivity : AppCompatActivity() {
 
     private fun addParagraph() {
         val doc = docx ?: return
-        val editorAdapter = adapter ?: return
-        syncFocused()
         val newBlock = Block.Paragraph(runs = mutableListOf(Run("")))
-        val rowIndex = editorAdapter.insertAfter(focusedBlock, newBlock)
-        recycler.smoothScrollToPosition(rowIndex)
+        val index = if (cursorBlock in doc.blocks.indices) cursorBlock + 1 else doc.blocks.size
+        doc.blocks.add(index, newBlock)
+        cursorBlock = index
+        cursorOffset = 0
+        adapter?.notifyDataSetChanged()
+        relayoutPage()
+        findViewById<PageView>(R.id.pageView).showKeyboard()
     }
 
     private fun toastFocus() {
@@ -269,6 +304,24 @@ class EditorActivity : AppCompatActivity() {
     }
 
     private fun cycleHeading() {
+        cursorParagraph()?.let { block ->
+            val next = when (block.style) {
+                null, "Normal" -> "Heading1"
+                "Heading1" -> "Heading2"
+                else -> "Normal"
+            }
+            block.style = next
+            val size = when (next) {
+                "Heading1" -> 25f
+                "Heading2" -> 18f
+                else -> 12f
+            }
+            if (block.runs.isEmpty()) block.runs.add(Run(""))
+            block.runs.forEach { it.sizePt = size; it.bold = next != "Normal" }
+            relayoutPage()
+            Toast.makeText(this, "Style: $next", Toast.LENGTH_SHORT).show()
+            return
+        }
         val edit = focused ?: return toastFocus()
         val block = focusedBlock ?: return
         val next = when (block.style) {
@@ -305,13 +358,31 @@ class EditorActivity : AppCompatActivity() {
         AlertDialog.Builder(this)
             .setTitle("Daftar Isi")
             .setItems(headings.map { it.runs.joinToString("") { run -> run.text }.trim() }.toTypedArray()) { _, which ->
-                val rowIndex = editorAdapter.rowIndexOf(headings[which])
-                if (rowIndex >= 0) recycler.smoothScrollToPosition(rowIndex)
+                val blockIndex = doc.blocks.indexOf(headings[which])
+                if (blockIndex >= 0) {
+                    cursorBlock = blockIndex
+                    cursorOffset = 0
+                    findViewById<PageView>(R.id.pageView).scrollToBlock(blockIndex)
+                }
             }
             .show()
     }
 
     private fun togglePrefix(prefix: String) {
+        cursorParagraph()?.let { paragraph ->
+            if (paragraph.runs.isEmpty()) paragraph.runs.add(Run(""))
+            val first = paragraph.runs.first()
+            if (first.text.startsWith(prefix)) {
+                first.text = first.text.removePrefix(prefix)
+            } else {
+                for (other in listOf("\u2022 ", "1. ")) {
+                    if (first.text.startsWith(other)) first.text = first.text.removePrefix(other)
+                }
+                first.text = prefix + first.text
+            }
+            relayoutPage()
+            return
+        }
         val edit = focused ?: return toastFocus()
         val text = edit.text
         if (text.startsWith(prefix)) {
@@ -348,8 +419,10 @@ class EditorActivity : AppCompatActivity() {
                     else -> "png"
                 }
                 val block = doc.addImage(bytes, ext)
-                val rowIndex = adapter?.insertAfter(focusedBlock, block) ?: -1
-                if (rowIndex >= 0) recycler.smoothScrollToPosition(rowIndex)
+                val index = if (cursorBlock in doc.blocks.indices) cursorBlock + 1 else doc.blocks.size
+                doc.blocks.add(index, block)
+                adapter?.notifyDataSetChanged()
+                relayoutPage()
                 Toast.makeText(this@EditorActivity, "Gambar disisipkan", Toast.LENGTH_SHORT).show()
             } catch (e: Exception) {
                 Toast.makeText(this@EditorActivity, "Gagal menyisipkan gambar: ${e.message}", Toast.LENGTH_LONG).show()
@@ -358,10 +431,11 @@ class EditorActivity : AppCompatActivity() {
     }
 
     private fun insertPageBreak() {
-        val editorAdapter = adapter ?: return
-        syncFocused()
-        val rowIndex = editorAdapter.insertAfter(focusedBlock, Block.PageBreak)
-        recycler.smoothScrollToPosition(rowIndex)
+        val doc = docx ?: return
+        val index = if (cursorBlock in doc.blocks.indices) cursorBlock + 1 else doc.blocks.size
+        doc.blocks.add(index, Block.PageBreak)
+        adapter?.notifyDataSetChanged()
+        relayoutPage()
     }
 
     private fun exportPdf() {
@@ -390,39 +464,24 @@ class EditorActivity : AppCompatActivity() {
         }
     }
 
-    private fun toggleViewMode() {
-        setPageMode(!pageMode)
-    }
-
-    /** Mode halaman: mesin layout lite menggambar halaman A4 sungguhan. */
+    /** Mode halaman adalah tampilan utama dan satu-satunya. */
     private fun setPageMode(on: Boolean) {
         val doc = docx ?: return
-        pageMode = on
-        val button = findViewById<Button>(R.id.btnViewMode)
-        val scroll = findViewById<PageView>(R.id.pageView)
-        if (on) {
-            syncFocused()
-            button.text = "Edit"
-            recycler.visibility = android.view.View.GONE
-            scroll.visibility = android.view.View.VISIBLE
-            findViewById<android.widget.TextView>(R.id.txtZoom).visibility = android.view.View.VISIBLE
-            val pageView = findViewById<PageView>(R.id.pageView)
-            pageView.headerText = doc.headerText
-            pageView.footerText = doc.footerText
-            lifecycleScope.launch {
-                val result = withContext(Dispatchers.Default) { LayoutEngine.layout(doc) }
-                pageView.result = result
-                Toast.makeText(
-                    this@EditorActivity,
-                    "${result.pages.size} halaman, ketuk teks untuk menulis, cubit untuk zoom",
-                    Toast.LENGTH_SHORT
-                ).show()
-            }
-        } else {
-            button.text = "Halaman"
-            findViewById<android.widget.TextView>(R.id.txtZoom).visibility = android.view.View.GONE
-            scroll.visibility = android.view.View.GONE
-            recycler.visibility = android.view.View.VISIBLE
+        pageMode = true
+        recycler.visibility = android.view.View.GONE
+        val pageView = findViewById<PageView>(R.id.pageView)
+        pageView.visibility = android.view.View.VISIBLE
+        findViewById<android.widget.TextView>(R.id.txtZoom).visibility = android.view.View.VISIBLE
+        pageView.headerText = doc.headerText
+        pageView.footerText = doc.footerText
+        lifecycleScope.launch {
+            val result = withContext(Dispatchers.Default) { LayoutEngine.layout(doc) }
+            pageView.result = result
+            Toast.makeText(
+                this@EditorActivity,
+                "${result.pages.size} halaman, ketuk teks untuk menulis, cubit untuk zoom",
+                Toast.LENGTH_SHORT
+            ).show()
         }
     }
 
