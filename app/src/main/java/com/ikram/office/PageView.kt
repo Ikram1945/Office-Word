@@ -48,6 +48,8 @@ class PageView @JvmOverloads constructor(
     private var pinchFocusY = 0f
     private var pinchFocusX = 0f
     private var pinchStartScroll = 0f
+    private var animFromPositions: Map<Int, Pair<Float, Float>>? = null
+    private var animStartTime = 0L
     var headerText: String = ""
     var footerText: String = ""
     var onBlockTap: ((Int) -> Unit)? = null
@@ -260,7 +262,20 @@ class PageView @JvmOverloads constructor(
 
             override fun onScale(detector: ScaleGestureDetector): Boolean {
                 val res = result ?: return true
-                zoom = (zoom * detector.scaleFactor).coerceIn(0.22f, 3f)
+                val newZoom = (zoom * detector.scaleFactor).coerceIn(0.22f, 3f)
+                val res0 = result
+                if (res0 != null) {
+                    val oldColsAnim = targetColumns(res0.pageWidthPt * scale())
+                    val newScaleAnim = (width - 24f) / res0.pageWidthPt * newZoom
+                    val newColsAnim = if (newZoom >= 0.55f) 1 else max(
+                        1, ((width - 16f) / (res0.pageWidthPt * newScaleAnim + 4f)).toInt()
+                    )
+                    if (newColsAnim != oldColsAnim) {
+                        animFromPositions = capturePositions(oldColsAnim)
+                        animStartTime = System.currentTimeMillis()
+                    }
+                }
+                zoom = newZoom
                 pinchZoom = zoom
                 frozenCols = null
                 val newS = scale()
@@ -333,6 +348,35 @@ class PageView @JvmOverloads constructor(
         }
     }
 
+    private fun capturePositions(cols: Int): Map<Int, Pair<Float, Float>> {
+        val res = result ?: return emptyMap()
+        val s = scale()
+        val pageW = res.pageWidthPt * s
+        val pageH = res.pageHeightPt * s
+        val gridW = cols * pageW + (cols - 1) * 4f
+        val startLeft = if (cols > 1) (width - gridW) / 2f + panX
+        else (width - pageW) / 2f + panX
+        val positions = HashMap<Int, Pair<Float, Float>>()
+        var left = startLeft
+        var top = 4f - scrollOffsetY
+        var column = 0
+        for ((index, _) in res.pages.withIndex()) {
+            if (top + pageH >= 0 && top <= height) {
+                positions[index] = left to top
+            }
+            column++
+            if (column >= cols) {
+                column = 0
+                left = startLeft
+                top += pageH + 4f
+            } else {
+                left += pageW + 4f
+            }
+            if (top > height && column == 0) break
+        }
+        return positions
+    }
+
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
         setMeasuredDimension(
             MeasureSpec.getSize(widthMeasureSpec),
@@ -385,6 +429,22 @@ class PageView @JvmOverloads constructor(
                 }
                 continue
             }
+            val targetLeft = left
+            val targetTop = top
+            val animFrom = animFromPositions
+            if (animFrom != null) {
+                val elapsed = System.currentTimeMillis() - animStartTime
+                val t = (elapsed / 250f).coerceIn(0f, 1f)
+                val eased = 1f - (1f - t) * (1f - t)
+                val from = animFrom[pageIndex]
+                if (from != null && t < 1f) {
+                    left = from.first + (targetLeft - from.first) * eased
+                    top = from.second + (targetTop - from.second) * eased
+                    postInvalidateOnAnimation()
+                } else if (t >= 1f) {
+                    animFromPositions = null
+                }
+            }
             if (zoom < 0.55f || scaling) {
                 var bitmap = pageBitmaps[pageIndex]
                 if (bitmap == null) {
@@ -400,9 +460,10 @@ class PageView @JvmOverloads constructor(
                 if (column >= cols) {
                     column = 0
                     left = startLeft
-                    top += pageH + 4f
+                    top = targetTop + pageH + 4f
                 } else {
-                    left += pageW + 4f
+                    left = targetLeft + pageW + 4f
+                    top = targetTop
                 }
                 continue
             }
@@ -497,9 +558,10 @@ class PageView @JvmOverloads constructor(
             if (column >= cols) {
                 column = 0
                 left = startLeft
-                top += pageH + 4f
+                top = targetTop + pageH + 4f
             } else {
-                left += pageW + 4f
+                left = targetLeft + pageW + 4f
+                top = targetTop
             }
         }
     }
