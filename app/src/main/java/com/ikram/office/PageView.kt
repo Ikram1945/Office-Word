@@ -241,7 +241,7 @@ class PageView @JvmOverloads constructor(
                     pinchFocusX = detector.focusX
                     val contentY = scrollOffsetY + pinchFocusY - 4f
                     val row = (contentY / (pageH0 + 4f)).toInt().coerceAtLeast(0)
-                    pinchAnchorFrac = ((contentY - row * (pageH0 + 4f)) / pageH0)
+                    pinchAnchorFrac = ((contentY - row * (pageH0 + 4f)) / (pageH0 + 4f))
                         .coerceIn(0f, 1f)
                     val gridW = cols0 * pageW0 + (cols0 - 1) * 4f
                     val startLeft = if (cols0 > 1) (width - gridW) / 2f
@@ -300,7 +300,7 @@ class PageView @JvmOverloads constructor(
                     pinchStartScroll
                 } else {
                     (4f + newRow * (newPageH + 4f) +
-                        pinchAnchorFrac * newPageH - pinchFocusY)
+                        pinchAnchorFrac * (newPageH + 4f) - pinchFocusY)
                         .coerceIn(0f, max(0f, contentHeight() - height))
                 }
                 onZoomChanged?.invoke((zoom * 100).toInt())
