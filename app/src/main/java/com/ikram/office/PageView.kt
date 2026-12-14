@@ -138,6 +138,42 @@ class PageView @JvmOverloads constructor(
     var onZoomChanged: ((Int) -> Unit)? = null
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val bitmapCache = HashMap<Int, android.graphics.Bitmap>()
+    private val decoding = HashSet<Int>()
+
+    /** Decode semua ilustrasi di background sebelum halaman ditampilkan. */
+    fun preloadBitmaps(blocks: List<Block>) {
+        for (block in blocks) {
+            if (block is Block.Image) decodeBitmap(block)
+        }
+    }
+
+    private fun decodeBitmap(block: Block.Image): android.graphics.Bitmap? {
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeByteArray(block.bytes, 0, block.bytes.size, bounds)
+        var sample = 1
+        while (bounds.outWidth / (sample * 2) >= 1080) sample *= 2
+        val options = BitmapFactory.Options().apply { inSampleSize = sample }
+        val bitmap = BitmapFactory.decodeByteArray(block.bytes, 0, block.bytes.size, options)
+        if (bitmap != null) {
+            synchronized(bitmapCache) {
+                if (bitmapCache.size > 24) bitmapCache.clear()
+                bitmapCache[System.identityHashCode(block)] = bitmap
+            }
+        }
+        return bitmap
+    }
+
+    private fun requestBitmap(block: Block.Image) {
+        val key = System.identityHashCode(block)
+        synchronized(decoding) {
+            if (!decoding.add(key)) return
+        }
+        Thread {
+            decodeBitmap(block)
+            synchronized(decoding) { decoding.remove(key) }
+            post { invalidate() }
+        }.start()
+    }
     private val pagePaint = Paint().apply { color = Color.WHITE }
     private val shadowPaint = Paint().apply { color = Color.rgb(0, 0, 0) }
     private val borderPaint = Paint().apply {
@@ -240,22 +276,19 @@ class PageView @JvmOverloads constructor(
             for (image in page.images) {
                 if (top + (image.y + image.height) * s < 0 || top + image.y * s > height) continue
                 val cacheKey = System.identityHashCode(image.block)
-                var bitmap = bitmapCache[cacheKey]
+                val bitmap = synchronized(bitmapCache) { bitmapCache[cacheKey] }
                 if (bitmap == null) {
-                    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-                    BitmapFactory.decodeByteArray(image.block.bytes, 0, image.block.bytes.size, bounds)
-                    var sample = 1
-                    while (bounds.outWidth / (sample * 2) >= 1080) sample *= 2
-                    val options = BitmapFactory.Options().apply { inSampleSize = sample }
-                    bitmap = BitmapFactory.decodeByteArray(
-                        image.block.bytes, 0, image.block.bytes.size, options
+                    // Belum siap: kotak abu-abu dulu, decode di background.
+                    requestBitmap(image.block)
+                    paint.color = Color.rgb(240, 240, 240)
+                    canvas.drawRect(
+                        left + image.x * s, top + image.y * s,
+                        left + (image.x + image.width) * s,
+                        top + (image.y + image.height) * s, paint
                     )
-                    if (bitmap != null) {
-                        if (bitmapCache.size > 12) bitmapCache.clear()
-                        bitmapCache[cacheKey] = bitmap
-                    }
+                    paint.color = Color.BLACK
+                    continue
                 }
-                if (bitmap == null) continue
                 val rect = RectF(
                     left + image.x * s,
                     top + image.y * s,

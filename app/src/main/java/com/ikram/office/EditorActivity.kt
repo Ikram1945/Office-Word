@@ -475,8 +475,14 @@ class EditorActivity : AppCompatActivity() {
         pageView.headerText = doc.headerText
         pageView.footerText = doc.footerText
         lifecycleScope.launch {
-            val result = withContext(Dispatchers.Default) { LayoutEngine.layout(doc) }
+            val result = withContext(Dispatchers.Default) {
+                val layout = LayoutEngine.layout(doc)
+                pageView.preloadBitmaps(doc.blocks)
+                layout
+            }
             pageView.result = result
+            findViewById<android.view.View>(R.id.loadingOverlay).visibility =
+                android.view.View.GONE
             Toast.makeText(
                 this@EditorActivity,
                 "${result.pages.size} halaman, ketuk teks untuk menulis, cubit untuk zoom",
@@ -493,8 +499,14 @@ class EditorActivity : AppCompatActivity() {
         pageView.cursorBlockIndex = cursorBlock
         pageView.cursorOffset = cursorOffset
         lifecycleScope.launch {
-            val result = withContext(Dispatchers.Default) { LayoutEngine.layout(doc) }
+            val result = withContext(Dispatchers.Default) {
+                val layout = LayoutEngine.layout(doc)
+                pageView.preloadBitmaps(doc.blocks)
+                layout
+            }
             pageView.result = result
+            findViewById<android.view.View>(R.id.loadingOverlay).visibility =
+                android.view.View.GONE
         }
     }
 
