@@ -22,11 +22,22 @@ file baru, file asli tidak ditimpa.
 - Bold, italic, underline, ukuran huruf, rata kiri/tengah/kanan
 - Simpan sebagai .docx baru
 
+## Sudah jalan juga (Tahap 3)
+
+- Style Heading1/Heading2/Normal dari tombol Heading
+- Daftar isi dari heading, ketuk untuk lompat ke bab
+- Bullet dan nomor dasar
+- Sisip gambar dari penyimpanan ke dalam docx
+- Page break
+- Header/footer dokumen tampil di halaman
+- Ekspor ke PDF A4
+- Library tambahan di module.toml: lifecycle-runtime-ktx dan
+  kotlinx-coroutines-android, dipakai untuk baca/simpan/ekspor di latar
+  belakang supaya UI tidak macet di dokumen besar
+
 ## Belum
 
 - Mode baca/edit, cari dan ganti teks, undo/redo, autosave draf (Tahap 2)
-- Style judul bab lengkap, daftar isi, bullet/numbering, sisip gambar,
-  page break, ekspor PDF (Tahap 3)
 - Tabel, footnote, komentar, track changes (Tahap 4)
 
 Pembagian halaman mendekati Word, tidak identik. Dokumen dengan tabel rumit

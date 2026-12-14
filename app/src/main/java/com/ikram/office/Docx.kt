@@ -3,7 +3,6 @@ package com.ikram.office
 import org.xmlpull.v1.XmlPullParser
 import org.xmlpull.v1.XmlPullParserFactory
 import java.io.ByteArrayInputStream
-import java.io.ByteArrayOutputStream
 import java.io.InputStream
 import java.io.OutputStream
 import java.util.zip.ZipEntry
@@ -33,6 +32,8 @@ sealed class Block {
         var widthPt: Float = 400f,
         var heightPt: Float = 300f
     ) : Block()
+
+    object PageBreak : Block()
 }
 
 /**
@@ -48,6 +49,45 @@ class Docx private constructor(
     private var pageHeightTwips: Int,
     private var marginTwips: IntArray // top, right, bottom, left, header, footer
 ) {
+    var headerText: String = ""
+        private set
+    var footerText: String = ""
+        private set
+
+    /** Tambah gambar baru ke paket docx, kembalikan bloknya untuk ditampilkan. */
+    fun addImage(bytes: ByteArray, extension: String): Block.Image {
+        val ext = extension.lowercase().ifBlank { "png" }
+        var n = 1
+        while (entries.containsKey("word/media/image$n.$ext")) n++
+        val mediaName = "word/media/image$n.$ext"
+        entries[mediaName] = bytes
+
+        var r = 100
+        val relsName = "word/_rels/document.xml.rels"
+        var relsXml = entries[relsName]?.toString(Charsets.UTF_8)
+            ?: ("<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>" +
+                "<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\"></Relationships>")
+        while (relsXml.contains("Id=\"rId$r\"")) r++
+        val relId = "rId$r"
+        val rel = "<Relationship Id=\"$relId\" " +
+            "Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/image\" " +
+            "Target=\"media/image$n.$ext\"/>"
+        relsXml = relsXml.replace("</Relationships>", rel + "</Relationships>")
+        entries[relsName] = relsXml.toByteArray(Charsets.UTF_8)
+
+        val typesName = "[Content_Types].xml"
+        var typesXml = entries[typesName]?.toString(Charsets.UTF_8) ?: ""
+        if (!typesXml.contains("Extension=\"$ext\"")) {
+            val mime = if (ext == "jpg" || ext == "jpeg") "image/jpeg" else "image/$ext"
+            typesXml = typesXml.replace(
+                "</Types>",
+                "<Default Extension=\"$ext\" ContentType=\"$mime\"/></Types>"
+            )
+            entries[typesName] = typesXml.toByteArray(Charsets.UTF_8)
+        }
+        return Block.Image(relId, bytes, 400f, 300f)
+    }
+
     fun save(out: OutputStream) {
         val documentXml = buildDocumentXml().toByteArray(Charsets.UTF_8)
         ZipOutputStream(out).use { zip ->
@@ -85,6 +125,7 @@ class Docx private constructor(
             when (block) {
                 is Block.Paragraph -> appendParagraph(sb, block)
                 is Block.Image -> appendImage(sb, block)
+                is Block.PageBreak -> sb.append("<w:p><w:r><w:br w:type=\"page\"/></w:r></w:p>")
             }
         }
         val m = marginTwips
@@ -165,6 +206,8 @@ class Docx private constructor(
             val xml = entries["word/document.xml"]
                 ?: throw IllegalArgumentException("Bukan file docx: word/document.xml tidak ada")
             doc.parseDocument(xml, rels)
+            doc.headerText = extractPartText(entries, "word/header")
+            doc.footerText = extractPartText(entries, "word/footer")
             return doc
         }
 
@@ -210,6 +253,24 @@ class Docx private constructor(
             return doc
         }
 
+        private fun extractPartText(entries: Map<String, ByteArray>, prefix: String): String {
+            val texts = mutableListOf<String>()
+            for ((name, bytes) in entries) {
+                if (!name.startsWith(prefix) || !name.endsWith(".xml")) continue
+                val parser = newParser(bytes)
+                var event = parser.eventType
+                while (event != XmlPullParser.END_DOCUMENT) {
+                    if (event == XmlPullParser.START_TAG && parser.name == "t") {
+                        texts.add(parser.nextText())
+                        event = parser.eventType
+                        continue
+                    }
+                    event = parser.next()
+                }
+            }
+            return texts.joinToString(" ").trim()
+        }
+
         private fun parseRels(xml: ByteArray?): Map<String, String> {
             if (xml == null) return emptyMap()
             val map = HashMap<String, String>()
@@ -245,6 +306,7 @@ class Docx private constructor(
         var inRunProps = false
         var inSectPr = false
         var pendingImage: Block.Image? = null
+        var pendingPageBreak = false
         var extentCx = 0L
         var extentCy = 0L
 
@@ -276,7 +338,7 @@ class Docx private constructor(
                         continue
                     }
                     "tab" -> run?.text += "\t"
-                    "br" -> run?.text += "\n"
+                    "br" -> if (attr("type") == "page") pendingPageBreak = true else run?.text += "\n"
                     "extent" -> {
                         extentCx = parser.getAttributeValue(null, "cx")?.toLongOrNull() ?: 0L
                         extentCy = parser.getAttributeValue(null, "cy")?.toLongOrNull() ?: 0L
@@ -328,6 +390,8 @@ class Docx private constructor(
                             if (p != null) blocks.add(p)
                             if (img != null) blocks.add(img)
                         }
+                        if (pendingPageBreak) blocks.add(Block.PageBreak)
+                        pendingPageBreak = false
                         paragraph = null
                         pendingImage = null
                         extentCx = 0L

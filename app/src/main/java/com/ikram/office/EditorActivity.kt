@@ -19,9 +19,14 @@ import android.widget.EditText
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
+import android.widget.ScrollView
 import android.widget.Toast
+import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
-import kotlin.concurrent.thread
+import androidx.lifecycle.lifecycleScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 class EditorActivity : AppCompatActivity() {
 
@@ -48,25 +53,30 @@ class EditorActivity : AppCompatActivity() {
         findViewById<Button>(R.id.btnBigger).setOnClickListener { changeSize(1f) }
         findViewById<Button>(R.id.btnAlign).setOnClickListener { cycleAlign() }
         findViewById<Button>(R.id.btnAddParagraph).setOnClickListener { addParagraph() }
+        findViewById<Button>(R.id.btnHeading).setOnClickListener { cycleHeading() }
+        findViewById<Button>(R.id.btnToc).setOnClickListener { showToc() }
+        findViewById<Button>(R.id.btnBullet).setOnClickListener { togglePrefix("\u2022 ") }
+        findViewById<Button>(R.id.btnNumber).setOnClickListener { togglePrefix("1. ") }
+        findViewById<Button>(R.id.btnImage).setOnClickListener { pickImage() }
+        findViewById<Button>(R.id.btnPageBreak).setOnClickListener { insertPageBreak() }
+        findViewById<Button>(R.id.btnPdf).setOnClickListener { exportPdf() }
 
         val uriText = intent.getStringExtra(EXTRA_URI)
-        thread {
+        lifecycleScope.launch {
             try {
-                val doc = if (uriText == null) {
-                    Docx.createBlank()
-                } else {
-                    contentResolver.openInputStream(Uri.parse(uriText))?.use { Docx.open(it) }
-                        ?: throw IllegalStateException("File tidak bisa dibuka")
+                val doc = withContext(Dispatchers.IO) {
+                    if (uriText == null) {
+                        Docx.createBlank()
+                    } else {
+                        contentResolver.openInputStream(Uri.parse(uriText))?.use { Docx.open(it) }
+                            ?: throw IllegalStateException("File tidak bisa dibuka")
+                    }
                 }
-                runOnUiThread {
-                    docx = doc
-                    showDocument(doc)
-                }
+                docx = doc
+                showDocument(doc)
             } catch (e: Exception) {
-                runOnUiThread {
-                    Toast.makeText(this, "Gagal membuka: ${e.message}", Toast.LENGTH_LONG).show()
-                    finish()
-                }
+                Toast.makeText(this@EditorActivity, "Gagal membuka: ${e.message}", Toast.LENGTH_LONG).show()
+                finish()
             }
         }
     }
@@ -74,12 +84,35 @@ class EditorActivity : AppCompatActivity() {
     private fun showDocument(doc: Docx) {
         page.removeAllViews()
         paragraphViews.clear()
+        if (doc.headerText.isNotEmpty()) page.addView(headerFooterView(doc.headerText))
         for (block in doc.blocks) {
             when (block) {
                 is Block.Paragraph -> page.addView(paragraphView(block))
                 is Block.Image -> page.addView(imageView(block))
+                is Block.PageBreak -> page.addView(pageBreakView())
             }
         }
+        if (doc.footerText.isNotEmpty()) page.addView(headerFooterView(doc.footerText))
+    }
+
+    private fun headerFooterView(text: String): TextView {
+        val view = TextView(this)
+        view.text = text
+        view.setTextColor(Color.GRAY)
+        view.textSize = 11f
+        view.gravity = Gravity.CENTER
+        view.setPadding(0, 12, 0, 12)
+        return view
+    }
+
+    private fun pageBreakView(): TextView {
+        val view = TextView(this)
+        view.text = "- - -  Page Break  - - -"
+        view.setTextColor(Color.GRAY)
+        view.textSize = 11f
+        view.gravity = Gravity.CENTER
+        view.setPadding(0, 16, 0, 16)
+        return view
     }
 
     private fun paragraphView(p: Block.Paragraph): EditText {
@@ -279,21 +312,163 @@ class EditorActivity : AppCompatActivity() {
     @Deprecated("Deprecated in Java")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
-        if (requestCode != REQUEST_SAVE || resultCode != RESULT_OK) return
+        if (resultCode != RESULT_OK) return
         val uri = data?.data ?: return
+        if (requestCode == REQUEST_IMAGE) {
+            insertImage(uri)
+            return
+        }
+        if (requestCode == REQUEST_PDF) {
+            writePdf(uri)
+            return
+        }
+        if (requestCode != REQUEST_SAVE) return
         val doc = docx ?: return
         collectEdits()
-        thread {
+        lifecycleScope.launch {
             try {
-                contentResolver.openOutputStream(uri)?.use { doc.save(it) }
-                    ?: throw IllegalStateException("Tidak bisa menulis file")
-                runOnUiThread {
-                    Toast.makeText(this, "Tersimpan", Toast.LENGTH_SHORT).show()
+                withContext(Dispatchers.IO) {
+                    contentResolver.openOutputStream(uri)?.use { doc.save(it) }
+                        ?: throw IllegalStateException("Tidak bisa menulis file")
                 }
+                Toast.makeText(this@EditorActivity, "Tersimpan", Toast.LENGTH_SHORT).show()
             } catch (e: Exception) {
-                runOnUiThread {
-                    Toast.makeText(this, "Gagal menyimpan: ${e.message}", Toast.LENGTH_LONG).show()
+                Toast.makeText(this@EditorActivity, "Gagal menyimpan: ${e.message}", Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+
+    private fun cycleHeading() {
+        val edit = focused ?: return toastFocus()
+        val pair = paragraphViews.firstOrNull { it.second == edit } ?: return
+        val next = when (pair.first.style) {
+            null, "Normal" -> "Heading1"
+            "Heading1" -> "Heading2"
+            else -> "Normal"
+        }
+        pair.first.style = next
+        val size = when (next) {
+            "Heading1" -> 25f
+            "Heading2" -> 18f
+            else -> 12f
+        }
+        if (pair.first.runs.isEmpty()) pair.first.runs.add(Run(""))
+        pair.first.runs.forEach { it.sizePt = size; it.bold = next != "Normal" }
+        edit.textSize = (size * 0.8f).coerceIn(10f, 28f)
+        edit.setTypeface(edit.typeface, if (next == "Normal") Typeface.NORMAL else Typeface.BOLD)
+        Toast.makeText(this, "Style: $next", Toast.LENGTH_SHORT).show()
+    }
+
+    private fun showToc() {
+        val headings = paragraphViews.filter { (p, edit) ->
+            (p.style?.contains("Heading", ignoreCase = true) == true ||
+                p.style?.contains("Title", ignoreCase = true) == true) &&
+                edit.text.isNotBlank()
+        }
+        if (headings.isEmpty()) {
+            Toast.makeText(this, "Tidak ada judul bab (Heading) di dokumen ini", Toast.LENGTH_SHORT).show()
+            return
+        }
+        AlertDialog.Builder(this)
+            .setTitle("Daftar Isi")
+            .setItems(headings.map { it.second.text.toString().trim() }.toTypedArray()) { _, which ->
+                val target = headings[which].second
+                findViewById<ScrollView>(R.id.scrollPage).smoothScrollTo(0, target.top)
+                target.requestFocus()
+            }
+            .show()
+    }
+
+    private fun togglePrefix(prefix: String) {
+        val edit = focused ?: return toastFocus()
+        val text = edit.text
+        if (text.startsWith(prefix)) {
+            text.delete(0, prefix.length)
+        } else {
+            // Hapus prefix daftar lain bila ada.
+            for (other in listOf("\u2022 ", "1. ")) {
+                if (text.startsWith(other)) text.delete(0, other.length)
+            }
+            text.insert(0, prefix)
+        }
+    }
+
+    private fun pickImage() {
+        val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = "image/*"
+        }
+        startActivityForResult(intent, REQUEST_IMAGE)
+    }
+
+    private fun insertImage(uri: Uri) {
+        val doc = docx ?: return
+        lifecycleScope.launch {
+            try {
+                val bytes = withContext(Dispatchers.IO) {
+                    contentResolver.openInputStream(uri)?.use { it.readBytes() }
+                        ?: throw IllegalStateException("Gambar tidak bisa dibuka")
                 }
+                val mime = contentResolver.getType(uri) ?: "image/png"
+                val ext = when {
+                    mime.contains("jpeg") || mime.contains("jpg") -> "jpg"
+                    mime.contains("gif") -> "gif"
+                    else -> "png"
+                }
+                val block = doc.addImage(bytes, ext)
+                val focusedPair = paragraphViews.firstOrNull { it.second == focused }
+                if (focusedPair == null) {
+                    doc.blocks.add(block)
+                    page.addView(imageView(block))
+                } else {
+                    val blockIndex = doc.blocks.indexOf(focusedPair.first)
+                    doc.blocks.add(blockIndex + 1, block)
+                    val viewIndex = page.indexOfChild(focusedPair.second)
+                    page.addView(imageView(block), viewIndex + 1)
+                }
+                Toast.makeText(this@EditorActivity, "Gambar disisipkan", Toast.LENGTH_SHORT).show()
+            } catch (e: Exception) {
+                Toast.makeText(this@EditorActivity, "Gagal menyisipkan gambar: ${e.message}", Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+
+    private fun insertPageBreak() {
+        val doc = docx ?: return
+        val focusedPair = paragraphViews.firstOrNull { it.second == focused }
+        if (focusedPair == null) {
+            doc.blocks.add(Block.PageBreak)
+            page.addView(pageBreakView())
+        } else {
+            val blockIndex = doc.blocks.indexOf(focusedPair.first)
+            doc.blocks.add(blockIndex + 1, Block.PageBreak)
+            val viewIndex = page.indexOfChild(focusedPair.second)
+            page.addView(pageBreakView(), viewIndex + 1)
+        }
+    }
+
+    private fun exportPdf() {
+        if (docx == null) return
+        val intent = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = "application/pdf"
+            putExtra(Intent.EXTRA_TITLE, titleView.text.toString().removeSuffix(".docx") + ".pdf")
+        }
+        startActivityForResult(intent, REQUEST_PDF)
+    }
+
+    private fun writePdf(uri: Uri) {
+        val doc = docx ?: return
+        collectEdits()
+        lifecycleScope.launch {
+            try {
+                withContext(Dispatchers.IO) {
+                    contentResolver.openOutputStream(uri)?.use { PdfExport.write(doc, it) }
+                        ?: throw IllegalStateException("Tidak bisa menulis PDF")
+                }
+                Toast.makeText(this@EditorActivity, "PDF tersimpan", Toast.LENGTH_SHORT).show()
+            } catch (e: Exception) {
+                Toast.makeText(this@EditorActivity, "Gagal ekspor PDF: ${e.message}", Toast.LENGTH_LONG).show()
             }
         }
     }
@@ -302,5 +477,7 @@ class EditorActivity : AppCompatActivity() {
         const val EXTRA_URI = "uri"
         const val EXTRA_NAME = "name"
         private const val REQUEST_SAVE = 2
+        private const val REQUEST_IMAGE = 3
+        private const val REQUEST_PDF = 4
     }
 }
