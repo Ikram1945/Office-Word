@@ -56,7 +56,17 @@ object LayoutEngine {
         return paint.measureText(text)
     }
 
+    private val typefaceCache = HashMap<String, Typeface>()
+
     fun typefaceFor(run: Run): Typeface {
+        val key = "${run.font}|${run.bold}|${run.italic}"
+        typefaceCache[key]?.let { return it }
+        val created = createTypeface(run)
+        typefaceCache[key] = created
+        return created
+    }
+
+    private fun createTypeface(run: Run): Typeface {
         val family = when {
             run.font == null -> Typeface.DEFAULT
             run.font!!.contains("Mono", ignoreCase = true) -> Typeface.MONOSPACE

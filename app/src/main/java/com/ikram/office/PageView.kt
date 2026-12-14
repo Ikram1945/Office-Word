@@ -104,6 +104,7 @@ class PageView @JvmOverloads constructor(
     private var downTime = 0L
     var onZoomChanged: ((Int) -> Unit)? = null
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val bitmapCache = HashMap<Int, android.graphics.Bitmap>()
     private val pagePaint = Paint().apply { color = Color.WHITE }
     private val shadowPaint = Paint().apply { color = Color.rgb(0, 0, 0) }
     private val borderPaint = Paint().apply {
@@ -204,14 +205,24 @@ class PageView @JvmOverloads constructor(
             }
 
             for (image in page.images) {
-                val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-                BitmapFactory.decodeByteArray(image.block.bytes, 0, image.block.bytes.size, bounds)
-                var sample = 1
-                while (bounds.outWidth / (sample * 2) >= 1080) sample *= 2
-                val options = BitmapFactory.Options().apply { inSampleSize = sample }
-                val bitmap = BitmapFactory.decodeByteArray(
-                    image.block.bytes, 0, image.block.bytes.size, options
-                ) ?: continue
+                if (top + (image.y + image.height) * s < 0 || top + image.y * s > height) continue
+                val cacheKey = System.identityHashCode(image.block)
+                var bitmap = bitmapCache[cacheKey]
+                if (bitmap == null) {
+                    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                    BitmapFactory.decodeByteArray(image.block.bytes, 0, image.block.bytes.size, bounds)
+                    var sample = 1
+                    while (bounds.outWidth / (sample * 2) >= 1080) sample *= 2
+                    val options = BitmapFactory.Options().apply { inSampleSize = sample }
+                    bitmap = BitmapFactory.decodeByteArray(
+                        image.block.bytes, 0, image.block.bytes.size, options
+                    )
+                    if (bitmap != null) {
+                        if (bitmapCache.size > 12) bitmapCache.clear()
+                        bitmapCache[cacheKey] = bitmap
+                    }
+                }
+                if (bitmap == null) continue
                 val rect = RectF(
                     left + image.x * s,
                     top + image.y * s,
@@ -223,6 +234,8 @@ class PageView @JvmOverloads constructor(
 
             paint.color = Color.BLACK
             for (line in page.lines) {
+                val lineTop = top + (line.y - line.height) * s
+                if (lineTop > height || top + line.y * s < 0) continue
                 for (segment in line.segments) {
                     paint.textSize = segment.sizePt * s
                     paint.typeface = LayoutEngine.typefaceFor(
