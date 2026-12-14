@@ -124,7 +124,7 @@ class PageView @JvmOverloads constructor(
         }
     }
 
-    /** 1f = halaman selebar layar. 0.1f = zoom out 10% seperti OfficeSuite. */
+    /** 1f = halaman selebar layar. Batas zoom out 30% (3 halaman sejajar). */
     private var zoom = 1f
     private var panX = 0f
     private var scrollOffsetY = 0f
@@ -191,7 +191,7 @@ class PageView @JvmOverloads constructor(
         object : ScaleGestureDetector.SimpleOnScaleGestureListener() {
             override fun onScale(detector: ScaleGestureDetector): Boolean {
                 val oldZoom = zoom
-                zoom = (zoom * detector.scaleFactor).coerceIn(0.1f, 4f)
+                zoom = (zoom * detector.scaleFactor).coerceIn(0.3f, 3f)
                 val ratio = zoom / oldZoom
                 if (ratio != 1f) {
                     // Titik di bawah jari tetap di tempatnya, halaman tidak meleset.
@@ -314,6 +314,23 @@ class PageView @JvmOverloads constructor(
             for (line in page.lines) {
                 val lineTop = top + (line.y - line.height) * s
                 if (lineTop > height || top + line.y * s < 0) continue
+                if (zoom < 0.55f) {
+                    // Zoom jauh: teks terlalu kecil untuk dibaca dan berat
+                    // digambar, jadi tampil sebagai garis abu-abu stabil.
+                    if (line.segments.isNotEmpty()) {
+                        val first = line.segments.first()
+                        val lineWidth = line.segments.sumOf { it.width.toDouble() }.toFloat()
+                        paint.color = Color.rgb(190, 190, 190)
+                        val barH = max(1.5f, line.height * s * 0.45f)
+                        canvas.drawRect(
+                            left + first.x * s, top + line.y * s - barH,
+                            left + (first.x + lineWidth) * s, top + line.y * s,
+                            paint
+                        )
+                        paint.color = Color.BLACK
+                    }
+                    continue
+                }
                 for (segment in line.segments) {
                     paint.textSize = segment.sizePt * s
                     paint.typeface = LayoutEngine.typefaceFor(
