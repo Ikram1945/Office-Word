@@ -96,7 +96,12 @@ class PageView @JvmOverloads constructor(
     /** 1f = halaman selebar layar. 0.1f = zoom out 10% seperti OfficeSuite. */
     private var zoom = 1f
     private var panX = 0f
+    private var scrollOffsetY = 0f
     private var lastTouchX = 0f
+    private var lastTouchY = 0f
+    private var downX = 0f
+    private var downY = 0f
+    private var downTime = 0L
     var onZoomChanged: ((Int) -> Unit)? = null
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val pagePaint = Paint().apply { color = Color.WHITE }
@@ -113,6 +118,7 @@ class PageView @JvmOverloads constructor(
             override fun onScale(detector: ScaleGestureDetector): Boolean {
                 zoom = (zoom * detector.scaleFactor).coerceIn(0.1f, 4f)
                 if (zoom <= 1f) panX = 0f
+                scrollOffsetY = scrollOffsetY.coerceIn(0f, max(0f, contentHeight() - height))
                 onZoomChanged?.invoke((zoom * 100).toInt())
                 requestLayout()
                 invalidate()
@@ -134,20 +140,20 @@ class PageView @JvmOverloads constructor(
     }
 
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
-        val w = MeasureSpec.getSize(widthMeasureSpec)
-        val res = result
-        val h = if (res == null) {
+        setMeasuredDimension(
+            MeasureSpec.getSize(widthMeasureSpec),
             MeasureSpec.getSize(heightMeasureSpec)
-        } else {
-            val fit = (w - 24f) / res.pageWidthPt
-            val s = fit * zoom
-            val pageW = res.pageWidthPt * s
-            val pageH = res.pageHeightPt * s
-            val cols = if (zoom >= 0.55f) 1 else max(1, ((w - 16f) / (pageW + 12f)).toInt())
-            val rows = (res.pages.size + cols - 1) / cols
-            ((pageH + 16f) * rows + 16f).toInt()
-        }
-        setMeasuredDimension(w, max(h, 200))
+        )
+    }
+
+    private fun contentHeight(): Float {
+        val res = result ?: return 0f
+        val s = scale()
+        val pageW = res.pageWidthPt * s
+        val pageH = res.pageHeightPt * s
+        val cols = columns(pageW)
+        val rows = (res.pages.size + cols - 1) / cols
+        return (pageH + 16f) * rows + 16f
     }
 
     override fun onDraw(canvas: Canvas) {
@@ -161,10 +167,21 @@ class PageView @JvmOverloads constructor(
         val gridW = cols * pageW + (cols - 1) * 12f
         val startLeft = if (cols > 1) (width - gridW) / 2f else (width - pageW) / 2f + panX
         var left = startLeft
-        var top = 16f
+        var top = 16f - scrollOffsetY
         var column = 0
 
         for (page in res.pages) {
+            if (top + pageH < 0 || top > height) {
+                column++
+                if (column >= cols) {
+                    column = 0
+                    left = startLeft
+                    top += pageH + 16f
+                } else {
+                    left += pageW + 12f
+                }
+                continue
+            }
             canvas.drawRect(left + 2f, top + 4f, left + pageW + 2f, top + pageH + 4f, shadowPaint)
             canvas.drawRect(left, top, left + pageW, top + pageH, pagePaint)
             canvas.drawRect(left, top, left + pageW, top + pageH, borderPaint)
@@ -252,86 +269,105 @@ class PageView @JvmOverloads constructor(
     }
 
     override fun onTouchEvent(event: MotionEvent): Boolean {
+        parent?.requestDisallowInterceptTouchEvent(true)
         scaleDetector.onTouchEvent(event)
-        if (zoom > 1f && event.pointerCount == 1) {
-            when (event.action) {
-                MotionEvent.ACTION_DOWN -> lastTouchX = event.x
-                MotionEvent.ACTION_MOVE -> {
-                    panX += event.x - lastTouchX
-                    lastTouchX = event.x
-                    val res0 = result
-                    if (res0 != null) {
-                        val pageW0 = res0.pageWidthPt * scale()
-                        val limit = max(0f, (pageW0 - width) / 2f + 24f)
-                        panX = panX.coerceIn(-limit, limit)
+        when (event.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                lastTouchX = event.x
+                lastTouchY = event.y
+                downX = event.x
+                downY = event.y
+                downTime = event.eventTime
+            }
+            MotionEvent.ACTION_MOVE -> {
+                if (event.pointerCount == 1 && !scaleDetector.isInProgress) {
+                    val dx = event.x - lastTouchX
+                    val dy = event.y - lastTouchY
+                    scrollOffsetY = (scrollOffsetY - dy).coerceIn(
+                        0f, max(0f, contentHeight() - height)
+                    )
+                    if (zoom > 1f) {
+                        panX += dx
+                        val res0 = result
+                        if (res0 != null) {
+                            val pageW0 = res0.pageWidthPt * scale()
+                            val limit = max(0f, (pageW0 - width) / 2f + 24f)
+                            panX = panX.coerceIn(-limit, limit)
+                        }
                     }
                     invalidate()
                 }
+                lastTouchX = event.x
+                lastTouchY = event.y
             }
-        }
-        if (event.action == MotionEvent.ACTION_UP && !scaleDetector.isInProgress) {
-            val res = result ?: return true
-            val s = scale()
-            val pageW = res.pageWidthPt * s
-            val pageH = res.pageHeightPt * s
-            val cols = columns(pageW)
-            val gridW = cols * pageW + (cols - 1) * 12f
-            val startLeft = if (cols > 1) (width - gridW) / 2f else (width - pageW) / 2f + panX
-            var left = startLeft
-            var top = 16f
-            var column = 0
-            for (page in res.pages) {
-                if (event.y in top..(top + pageH) && event.x in left..(left + pageW)) {
-                    val yPt = (event.y - top) / s
-                    val line = page.lines.minByOrNull { kotlin.math.abs(it.y - yPt) }
-                    if (zoom < 0.55f) {
-                        // Zoom out jauh: ketuk halaman untuk zoom ke halaman itu.
-                        zoom = 1f
-                        panX = 0f
-                        onZoomChanged?.invoke(100)
-                        requestLayout()
-                        invalidate()
-                        break
-                    }
-                    if (line != null) {
-                        val xPt = (event.x - left) / s
-                        var bestOffset = line.segments.firstOrNull()?.offsetInBlock ?: 0
-                        var bestDistance = Float.MAX_VALUE
-                        for (segment in line.segments) {
-                            paint.textSize = segment.sizePt
-                            paint.typeface = LayoutEngine.typefaceFor(
-                                Run(segment.text, segment.bold, segment.italic, segment.underline, segment.sizePt, segment.font)
-                            )
-                            for (i in 0..segment.text.length) {
-                                val cx = segment.x + paint.measureText(segment.text.substring(0, i))
-                                val distance = kotlin.math.abs(cx - xPt)
-                                if (distance < bestDistance) {
-                                    bestDistance = distance
-                                    bestOffset = segment.offsetInBlock + i
-                                }
-                            }
-                        }
-                        cursorBlockIndex = line.blockIndex
-                        cursorOffset = bestOffset
-                        cursorVisible = true
-                        invalidate()
-                        showKeyboard()
-                        onCursor?.invoke(line.blockIndex, bestOffset)
-                    }
-                    break
+            MotionEvent.ACTION_UP -> {
+                val moved = kotlin.math.hypot(event.x - downX, event.y - downY)
+                val duration = event.eventTime - downTime
+                if (moved < 24f && duration < 400 && !scaleDetector.isInProgress) {
+                    handleTap(event.x, event.y)
                 }
-                column++
-                if (column >= cols) {
-                    column = 0
-                    left = startLeft
-                    top += pageH + 16f
-                } else {
-                    left += pageW + 12f
-                }
+                performClick()
             }
-            performClick()
         }
         return true
+    }
+
+    private fun handleTap(tapX: Float, tapY: Float) {
+        val res = result ?: return
+        val s = scale()
+        val pageW = res.pageWidthPt * s
+        val pageH = res.pageHeightPt * s
+        val cols = columns(pageW)
+        val gridW = cols * pageW + (cols - 1) * 12f
+        val startLeft = if (cols > 1) (width - gridW) / 2f else (width - pageW) / 2f + panX
+        var left = startLeft
+        var top = 16f - scrollOffsetY
+        var column = 0
+        for (page in res.pages) {
+            if (tapY in top..(top + pageH) && tapX in left..(left + pageW)) {
+                if (zoom < 0.55f) {
+                    zoom = 1f
+                    panX = 0f
+                    onZoomChanged?.invoke(100)
+                    invalidate()
+                    return
+                }
+                val yPt = (tapY - top) / s
+                val line = page.lines.minByOrNull { kotlin.math.abs(it.y - yPt) } ?: return
+                val xPt = (tapX - left) / s
+                var bestOffset = line.segments.firstOrNull()?.offsetInBlock ?: 0
+                var bestDistance = Float.MAX_VALUE
+                for (segment in line.segments) {
+                    paint.textSize = segment.sizePt
+                    paint.typeface = LayoutEngine.typefaceFor(
+                        Run(segment.text, segment.bold, segment.italic, segment.underline, segment.sizePt, segment.font)
+                    )
+                    for (i in 0..segment.text.length) {
+                        val cx = segment.x + paint.measureText(segment.text.substring(0, i))
+                        val distance = kotlin.math.abs(cx - xPt)
+                        if (distance < bestDistance) {
+                            bestDistance = distance
+                            bestOffset = segment.offsetInBlock + i
+                        }
+                    }
+                }
+                cursorBlockIndex = line.blockIndex
+                cursorOffset = bestOffset
+                cursorVisible = true
+                invalidate()
+                showKeyboard()
+                onCursor?.invoke(line.blockIndex, bestOffset)
+                return
+            }
+            column++
+            if (column >= cols) {
+                column = 0
+                left = startLeft
+                top += pageH + 16f
+            } else {
+                left += pageW + 12f
+            }
+        }
     }
 
     override fun onAttachedToWindow() {

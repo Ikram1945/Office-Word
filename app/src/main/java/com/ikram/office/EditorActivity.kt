@@ -399,7 +399,7 @@ class EditorActivity : AppCompatActivity() {
         val doc = docx ?: return
         pageMode = on
         val button = findViewById<Button>(R.id.btnViewMode)
-        val scroll = findViewById<android.widget.ScrollView>(R.id.scrollPageView)
+        val scroll = findViewById<PageView>(R.id.pageView)
         if (on) {
             syncFocused()
             button.text = "Edit"
