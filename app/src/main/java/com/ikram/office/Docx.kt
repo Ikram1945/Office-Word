@@ -15,7 +15,8 @@ data class Run(
     var bold: Boolean = false,
     var italic: Boolean = false,
     var underline: Boolean = false,
-    var sizePt: Float = 12f
+    var sizePt: Float = 12f,
+    var font: String? = null
 )
 
 /** Isi dokumen: paragraf teks atau gambar ilustrasi. */
@@ -49,6 +50,14 @@ class Docx private constructor(
     private var pageHeightTwips: Int,
     private var marginTwips: IntArray // top, right, bottom, left, header, footer
 ) {
+    val pageWidthPt: Float get() = pageWidthTwips / 20f
+    val pageHeightPt: Float get() = pageHeightTwips / 20f
+    /** Margin dalam pt: top, right, bottom, left. */
+    val marginsPt: FloatArray get() = floatArrayOf(
+        marginTwips[0] / 20f, marginTwips[1] / 20f,
+        marginTwips[2] / 20f, marginTwips[3] / 20f
+    )
+
     var headerText: String = ""
         private set
     var footerText: String = ""
@@ -149,6 +158,9 @@ class Docx private constructor(
         for (run in p.runs) {
             if (run.text.isEmpty()) continue
             sb.append("<w:r><w:rPr>")
+            if (run.font != null) {
+                sb.append("<w:rFonts w:ascii=\"${esc(run.font!!)}\" w:hAnsi=\"${esc(run.font!!)}\"/>")
+            }
             if (run.bold) sb.append("<w:b/>")
             if (run.italic) sb.append("<w:i/>")
             if (run.underline) sb.append("<w:u w:val=\"single\"/>")
@@ -206,6 +218,7 @@ class Docx private constructor(
             val xml = entries["word/document.xml"]
                 ?: throw IllegalArgumentException("Bukan file docx: word/document.xml tidak ada")
             doc.parseDocument(xml, rels)
+            doc.resolveStyles(entries["word/styles.xml"])
             doc.headerText = extractPartText(entries, "word/header")
             doc.footerText = extractPartText(entries, "word/footer")
             return doc
@@ -298,6 +311,107 @@ class Docx private constructor(
         }
     }
 
+
+    private data class StyleInfo(
+        var sizePt: Float? = null,
+        var bold: Boolean = false,
+        var italic: Boolean = false,
+        var font: String? = null,
+        var align: String? = null,
+        var basedOn: String? = null
+    )
+
+    /** Hitung format akhir dari styles.xml: docDefaults, style paragraf, warisan basedOn. */
+    private fun resolveStyles(xml: ByteArray?) {
+        if (xml == null) return
+        val styles = HashMap<String, StyleInfo>()
+        val defaults = StyleInfo()
+        val parser = newParser(xml)
+        var current: StyleInfo? = null
+        var currentId: String? = null
+        var inDocDefaults = false
+        var inRunProps = false
+        var inParagraphProps = false
+
+        fun attr(name: String): String? =
+            parser.getAttributeValue("http://schemas.openxmlformats.org/wordprocessingml/2006/main", name)
+                ?: parser.getAttributeValue(null, name)
+
+        var event = parser.eventType
+        while (event != XmlPullParser.END_DOCUMENT) {
+            when (event) {
+                XmlPullParser.START_TAG -> when (parser.name) {
+                    "docDefaults" -> inDocDefaults = true
+                    "style" -> {
+                        current = StyleInfo()
+                        currentId = attr("styleId")
+                    }
+                    "basedOn" -> current?.basedOn = attr("val")
+                    "rPr" -> inRunProps = true
+                    "pPr" -> inParagraphProps = true
+                    "jc" -> if (inParagraphProps) current?.align = attr("val")
+                    "b" -> if (inRunProps && attr("val") != "false" && attr("val") != "0") {
+                        (if (inDocDefaults) defaults else current)?.bold = true
+                    }
+                    "i" -> if (inRunProps && attr("val") != "false" && attr("val") != "0") {
+                        (if (inDocDefaults) defaults else current)?.italic = true
+                    }
+                    "sz" -> if (inRunProps) {
+                        val size = attr("val")?.toFloatOrNull()?.div(2f)
+                        (if (inDocDefaults) defaults else current)?.sizePt = size
+                    }
+                    "rFonts" -> if (inRunProps) {
+                        (if (inDocDefaults) defaults else current)?.font =
+                            attr("ascii") ?: attr("hAnsi")
+                    }
+                }
+                XmlPullParser.END_TAG -> when (parser.name) {
+                    "docDefaults" -> inDocDefaults = false
+                    "rPr" -> inRunProps = false
+                    "pPr" -> inParagraphProps = false
+                    "style" -> {
+                        if (current != null && currentId != null) styles[currentId!!] = current!!
+                        current = null
+                        currentId = null
+                    }
+                }
+            }
+            event = parser.next()
+        }
+
+        fun chain(styleId: String?): List<StyleInfo> {
+            val result = mutableListOf<StyleInfo>()
+            var id = styleId
+            var guard = 0
+            while (id != null && guard < 10) {
+                val info = styles[id] ?: break
+                result.add(0, info)
+                id = info.basedOn
+                guard++
+            }
+            return result
+        }
+
+        for (block in blocks) {
+            if (block !is Block.Paragraph) continue
+            val infos = chain(block.style)
+            if (block.align == null) {
+                block.align = infos.lastOrNull { it.align != null }?.align
+            }
+            for (run in block.runs) {
+                if (run.sizePt == 12f) {
+                    run.sizePt = infos.lastOrNull { it.sizePt != null }?.sizePt
+                        ?: defaults.sizePt ?: run.sizePt
+                }
+                if (!run.bold) run.bold = infos.any { it.bold } || defaults.bold
+                if (!run.italic) run.italic = infos.any { it.italic } || defaults.italic
+                if (run.font == null) {
+                    run.font = infos.lastOrNull { it.font != null }?.font ?: defaults.font
+                }
+            }
+        }
+    }
+
     private fun parseDocument(xml: ByteArray, rels: Map<String, String>) {
         val parser = newParser(xml)
         var paragraph: Block.Paragraph? = null
@@ -328,6 +442,9 @@ class Docx private constructor(
                     "b" -> if (inRunProps && attr("val") != "false" && attr("val") != "0") run?.bold = true
                     "i" -> if (inRunProps && attr("val") != "false" && attr("val") != "0") run?.italic = true
                     "u" -> if (inRunProps && attr("val") != "none") run?.underline = true
+                    "rFonts" -> if (inRunProps) {
+                        run?.font = attr("ascii") ?: attr("hAnsi") ?: run?.font
+                    }
                     "sz" -> if (inRunProps) {
                         attr("val")?.toFloatOrNull()?.let { run?.sizePt = it / 2f }
                     }

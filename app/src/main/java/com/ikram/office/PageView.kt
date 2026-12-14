@@ -1,0 +1,166 @@
+package com.ikram.office
+
+import android.content.Context
+import android.graphics.BitmapFactory
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.Paint
+import android.graphics.RectF
+import android.util.AttributeSet
+import android.view.MotionEvent
+import android.view.ScaleGestureDetector
+import android.view.View
+import kotlin.math.max
+
+/**
+ * Menggambar hasil LayoutEngine: halaman-halaman putih di latar abu-abu,
+ * bisa di-zoom cubit, ketuk halaman untuk kembali ke mode edit di blok itu.
+ */
+class PageView @JvmOverloads constructor(
+    context: Context,
+    attrs: AttributeSet? = null
+) : View(context, attrs) {
+
+    var result: LayoutEngine.Result? = null
+        set(value) {
+            field = value
+            requestLayout()
+            invalidate()
+        }
+    var headerText: String = ""
+    var footerText: String = ""
+    var onBlockTap: ((Int) -> Unit)? = null
+
+    private var zoom = 1f
+    private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val pagePaint = Paint().apply { color = Color.WHITE }
+    private val shadowPaint = Paint().apply { color = Color.rgb(180, 180, 180) }
+
+    private val scaleDetector = ScaleGestureDetector(
+        context,
+        object : ScaleGestureDetector.SimpleOnScaleGestureListener() {
+            override fun onScale(detector: ScaleGestureDetector): Boolean {
+                zoom = (zoom * detector.scaleFactor).coerceIn(0.6f, 3.5f)
+                requestLayout()
+                invalidate()
+                return true
+            }
+        }
+    )
+
+    private fun scale(): Float {
+        val res = result ?: return 1f
+        if (width == 0) return 1f
+        val fit = (width - 24f) / res.pageWidthPt
+        return fit * zoom
+    }
+
+    override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+        val w = MeasureSpec.getSize(widthMeasureSpec)
+        val res = result
+        val h = if (res == null) {
+            MeasureSpec.getSize(heightMeasureSpec)
+        } else {
+            val fit = (w - 24f) / res.pageWidthPt
+            val s = fit * zoom
+            val pageH = res.pageHeightPt * s
+            ((pageH + 16f) * res.pages.size + 16f).toInt()
+        }
+        setMeasuredDimension(w, max(h, 200))
+    }
+
+    override fun onDraw(canvas: Canvas) {
+        super.onDraw(canvas)
+        canvas.drawColor(Color.rgb(231, 230, 230))
+        val res = result ?: return
+        val s = scale()
+        val pageW = res.pageWidthPt * s
+        val pageH = res.pageHeightPt * s
+        val left = (width - pageW) / 2f
+        var top = 16f
+
+        for (page in res.pages) {
+            canvas.drawRect(left + 3f, top + 3f, left + pageW + 3f, top + pageH + 3f, shadowPaint)
+            canvas.drawRect(left, top, left + pageW, top + pageH, pagePaint)
+
+            if (headerText.isNotEmpty()) {
+                paint.color = Color.GRAY
+                paint.textSize = 9f * s
+                paint.typeface = android.graphics.Typeface.DEFAULT
+                paint.textAlign = Paint.Align.CENTER
+                canvas.drawText(headerText, left + pageW / 2f, top + 30f * s, paint)
+                paint.textAlign = Paint.Align.LEFT
+            }
+            if (footerText.isNotEmpty()) {
+                paint.color = Color.GRAY
+                paint.textSize = 9f * s
+                paint.typeface = android.graphics.Typeface.DEFAULT
+                paint.textAlign = Paint.Align.CENTER
+                canvas.drawText(footerText, left + pageW / 2f, top + pageH - 24f * s, paint)
+                paint.textAlign = Paint.Align.LEFT
+            }
+
+            for (image in page.images) {
+                val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                BitmapFactory.decodeByteArray(image.block.bytes, 0, image.block.bytes.size, bounds)
+                var sample = 1
+                while (bounds.outWidth / (sample * 2) >= 1080) sample *= 2
+                val options = BitmapFactory.Options().apply { inSampleSize = sample }
+                val bitmap = BitmapFactory.decodeByteArray(
+                    image.block.bytes, 0, image.block.bytes.size, options
+                ) ?: continue
+                val rect = RectF(
+                    left + image.x * s,
+                    top + image.y * s,
+                    left + (image.x + image.width) * s,
+                    top + (image.y + image.height) * s
+                )
+                canvas.drawBitmap(bitmap, null, rect, paint)
+            }
+
+            paint.color = Color.BLACK
+            for (line in page.lines) {
+                for (segment in line.segments) {
+                    paint.textSize = segment.sizePt * s
+                    paint.typeface = LayoutEngine.typefaceFor(
+                        Run(segment.text, segment.bold, segment.italic, segment.underline, segment.sizePt, segment.font)
+                    )
+                    paint.isUnderlineText = segment.underline
+                    canvas.drawText(segment.text, left + segment.x * s, top + line.y * s, paint)
+                }
+            }
+            paint.isUnderlineText = false
+            top += pageH + 16f
+        }
+    }
+
+    override fun onTouchEvent(event: MotionEvent): Boolean {
+        scaleDetector.onTouchEvent(event)
+        if (event.action == MotionEvent.ACTION_UP && !scaleDetector.isInProgress) {
+            val res = result ?: return true
+            val s = scale()
+            val pageW = res.pageWidthPt * s
+            val pageH = res.pageHeightPt * s
+            val left = (width - pageW) / 2f
+            var top = 16f
+            for (page in res.pages) {
+                if (event.y in top..(top + pageH)) {
+                    val yPt = (event.y - top) / s
+                    val line = page.lines.minByOrNull { kotlin.math.abs(it.y - yPt) }
+                    val image = page.images.firstOrNull { yPt in it.y..(it.y + it.height) }
+                    val blockIndex = image?.blockIndex ?: line?.blockIndex
+                    if (blockIndex != null) onBlockTap?.invoke(blockIndex)
+                    break
+                }
+                top += pageH + 16f
+            }
+            performClick()
+        }
+        return true
+    }
+
+    override fun performClick(): Boolean {
+        super.performClick()
+        return true
+    }
+}

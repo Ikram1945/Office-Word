@@ -34,6 +34,7 @@ class EditorActivity : AppCompatActivity() {
     private var adapter: EditorAdapter? = null
     private var focused: EditText? = null
     private var focusedBlock: Block.Paragraph? = null
+    private var pageMode = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -59,6 +60,15 @@ class EditorActivity : AppCompatActivity() {
         findViewById<Button>(R.id.btnImage).setOnClickListener { pickImage() }
         findViewById<Button>(R.id.btnPageBreak).setOnClickListener { insertPageBreak() }
         findViewById<Button>(R.id.btnPdf).setOnClickListener { exportPdf() }
+        findViewById<Button>(R.id.btnViewMode).setOnClickListener { toggleViewMode() }
+        findViewById<PageView>(R.id.pageView).onBlockTap = { blockIndex ->
+            val doc = docx
+            if (doc != null && blockIndex in doc.blocks.indices) {
+                setPageMode(false)
+                val rowIndex = adapter?.rowIndexOf(doc.blocks[blockIndex]) ?: -1
+                if (rowIndex >= 0) recycler.smoothScrollToPosition(rowIndex)
+            }
+        }
 
         val uriText = intent.getStringExtra(EXTRA_URI)
         lifecycleScope.launch {
@@ -372,6 +382,40 @@ class EditorActivity : AppCompatActivity() {
             } catch (e: Exception) {
                 Toast.makeText(this@EditorActivity, "Gagal ekspor PDF: ${e.message}", Toast.LENGTH_LONG).show()
             }
+        }
+    }
+
+    private fun toggleViewMode() {
+        setPageMode(!pageMode)
+    }
+
+    /** Mode halaman: mesin layout lite menggambar halaman A4 sungguhan. */
+    private fun setPageMode(on: Boolean) {
+        val doc = docx ?: return
+        pageMode = on
+        val button = findViewById<Button>(R.id.btnViewMode)
+        val scroll = findViewById<android.widget.ScrollView>(R.id.scrollPageView)
+        if (on) {
+            syncFocused()
+            button.text = "Edit"
+            recycler.visibility = android.view.View.GONE
+            scroll.visibility = android.view.View.VISIBLE
+            val pageView = findViewById<PageView>(R.id.pageView)
+            pageView.headerText = doc.headerText
+            pageView.footerText = doc.footerText
+            lifecycleScope.launch {
+                val result = withContext(Dispatchers.Default) { LayoutEngine.layout(doc) }
+                pageView.result = result
+                Toast.makeText(
+                    this@EditorActivity,
+                    "${result.pages.size} halaman, ketuk untuk edit, cubit untuk zoom",
+                    Toast.LENGTH_SHORT
+                ).show()
+            }
+        } else {
+            button.text = "Halaman"
+            scroll.visibility = android.view.View.GONE
+            recycler.visibility = android.view.View.VISIBLE
         }
     }
 
