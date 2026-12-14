@@ -68,7 +68,7 @@ class PageView @JvmOverloads constructor(
         val pageW = res.pageWidthPt * s
         val pageH = res.pageHeightPt * s
         val cols = columns(pageW)
-        var top = 16f
+        var top = 4f
         var column = 0
         for (page in res.pages) {
             val line = page.lines.firstOrNull { it.blockIndex == blockIndex }
@@ -86,7 +86,7 @@ class PageView @JvmOverloads constructor(
             column++
             if (column >= cols) {
                 column = 0
-                top += pageH + 16f
+                top += pageH + 4f
             }
         }
     }
@@ -133,7 +133,7 @@ class PageView @JvmOverloads constructor(
         }
     }
 
-    /** 1f = halaman selebar layar. Batas zoom out 30% (3 halaman sejajar). */
+    /** 1f = halaman selebar layar. Batas zoom out 22% (4 halaman sejajar). */
     private var zoom = 1f
     private var panX = 0f
     private var scrollOffsetY = 0f
@@ -225,20 +225,20 @@ class PageView @JvmOverloads constructor(
                     val pageW = res.pageWidthPt * s
                     val pageH = res.pageHeightPt * s
                     val focusY = detector.focusY
-                    val contentY = scrollOffsetY + focusY - 16f
-                    val row = (contentY / (pageH + 16f)).toInt().coerceAtLeast(0)
-                    val frac = ((contentY - row * (pageH + 16f)) / pageH)
+                    val contentY = scrollOffsetY + focusY - 4f
+                    val row = (contentY / (pageH + 4f)).toInt().coerceAtLeast(0)
+                    val frac = ((contentY - row * (pageH + 4f)) / pageH)
                         .coerceIn(0f, 1f)
-                    val gridW = frozen * pageW + (frozen - 1) * 12f
+                    val gridW = frozen * pageW + (frozen - 1) * 4f
                     val startLeft = if (frozen > 1) (width - gridW) / 2f
                     else (width - pageW) / 2f + panX
-                    val col = ((detector.focusX - startLeft) / (pageW + 12f))
+                    val col = ((detector.focusX - startLeft) / (pageW + 4f))
                         .toInt().coerceIn(0, frozen - 1)
                     val anchorPage = (row * frozen + col)
                         .coerceIn(0, res.pages.lastIndex)
                     frozenCols = null
                     val newRow = anchorPage / targetColumns(pageW)
-                    scrollOffsetY = (16f + newRow * (pageH + 16f) +
+                    scrollOffsetY = (4f + newRow * (pageH + 4f) +
                         frac * pageH - focusY)
                         .coerceIn(0f, max(0f, contentHeight() - height))
                 } else {
@@ -252,7 +252,7 @@ class PageView @JvmOverloads constructor(
                 // OfficeSuite: kolom bertambah saat halaman mengecil.
                 // Yang digambar bitmap halaman, jadi tetap ringan.
                 val oldZoom = zoom
-                zoom = (zoom * detector.scaleFactor).coerceIn(0.3f, 3f)
+                zoom = (zoom * detector.scaleFactor).coerceIn(0.22f, 3f)
                 pinchZoom = zoom
                 val ratio = zoom / oldZoom
                 if (ratio != 1f) {
@@ -285,7 +285,7 @@ class PageView @JvmOverloads constructor(
 
     private fun targetColumns(pageW: Float): Int {
         if (zoom >= 0.55f) return 1
-        return max(1, ((width - 16f) / (pageW + 12f)).toInt())
+        return max(1, ((width - 16f) / (pageW + 4f)).toInt())
     }
 
     /** Siapkan bitmap halaman zoom jauh di background agar cubit pertama tidak delay. */
@@ -323,7 +323,7 @@ class PageView @JvmOverloads constructor(
         val pageH = res.pageHeightPt * s
         val cols = columns(pageW)
         val rows = (res.pages.size + cols - 1) / cols
-        return (pageH + 16f) * rows + 16f
+        return (pageH + 4f) * rows + 4f
     }
 
     override fun onDraw(canvas: Canvas) {
@@ -334,10 +334,10 @@ class PageView @JvmOverloads constructor(
         val pageW = res.pageWidthPt * s
         val pageH = res.pageHeightPt * s
         val cols = columns(pageW)
-        val gridW = cols * pageW + (cols - 1) * 12f
+        val gridW = cols * pageW + (cols - 1) * 4f
         val startLeft = if (cols > 1) (width - gridW) / 2f else (width - pageW) / 2f + panX
         var left = startLeft
-        var top = 16f - scrollOffsetY
+        var top = 4f - scrollOffsetY
         var column = 0
 
         for ((pageIndex, page) in res.pages.withIndex()) {
@@ -346,9 +346,9 @@ class PageView @JvmOverloads constructor(
                 if (column >= cols) {
                     column = 0
                     left = startLeft
-                    top += pageH + 16f
+                    top += pageH + 4f
                 } else {
-                    left += pageW + 12f
+                    left += pageW + 4f
                 }
                 continue
             }
@@ -367,9 +367,9 @@ class PageView @JvmOverloads constructor(
                 if (column >= cols) {
                     column = 0
                     left = startLeft
-                    top += pageH + 16f
+                    top += pageH + 4f
                 } else {
-                    left += pageW + 12f
+                    left += pageW + 4f
                 }
                 continue
             }
@@ -464,9 +464,9 @@ class PageView @JvmOverloads constructor(
             if (column >= cols) {
                 column = 0
                 left = startLeft
-                top += pageH + 16f
+                top += pageH + 4f
             } else {
-                left += pageW + 12f
+                left += pageW + 4f
             }
         }
     }
@@ -602,10 +602,10 @@ class PageView @JvmOverloads constructor(
         val pageW = res.pageWidthPt * s
         val pageH = res.pageHeightPt * s
         val cols = columns(pageW)
-        val gridW = cols * pageW + (cols - 1) * 12f
+        val gridW = cols * pageW + (cols - 1) * 4f
         val startLeft = if (cols > 1) (width - gridW) / 2f else (width - pageW) / 2f + panX
         var left = startLeft
-        var top = 16f - scrollOffsetY
+        var top = 4f - scrollOffsetY
         var column = 0
         for ((pageIndex, page) in res.pages.withIndex()) {
             if (tapY in top..(top + pageH) && tapX in left..(left + pageW)) {
@@ -618,7 +618,7 @@ class PageView @JvmOverloads constructor(
                     zoom = 1f
                     panX = 0f
                     val newPageH = res.pageHeightPt * scale()
-                    scrollOffsetY = (16f + pageIndex * (newPageH + 16f) +
+                    scrollOffsetY = (4f + pageIndex * (newPageH + 16f) +
                         frac * newPageH - tapY)
                         .coerceIn(0f, max(0f, contentHeight() - height))
                     onZoomChanged?.invoke(100)
@@ -656,9 +656,9 @@ class PageView @JvmOverloads constructor(
             if (column >= cols) {
                 column = 0
                 left = startLeft
-                top += pageH + 16f
+                top += pageH + 4f
             } else {
-                left += pageW + 12f
+                left += pageW + 4f
             }
         }
     }
