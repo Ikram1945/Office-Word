@@ -31,9 +31,11 @@ file baru, file asli tidak ditimpa.
 - Page break
 - Header/footer dokumen tampil di halaman
 - Ekspor ke PDF A4
-- Library tambahan di module.toml: lifecycle-runtime-ktx dan
-  kotlinx-coroutines-android, dipakai untuk baca/simpan/ekspor di latar
-  belakang supaya UI tidak macet di dokumen besar
+- Library tambahan di module.toml: lifecycle-runtime-ktx,
+  kotlinx-coroutines-android (baca/simpan/ekspor di latar belakang), dan
+  recyclerview (hanya paragraf yang terlihat yang dibuat tampilannya,
+  jadi dokumen ribuan paragraf tetap ringan dibuka dan di-scroll).
+  Gambar ilustrasi juga di-decode diperkecil supaya hemat RAM
 
 ## Belum
 

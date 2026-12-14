@@ -31,4 +31,4 @@ kotlinWorkerHeapMb = 0
 dexMergeForks = 0
 
 [dependencies]
-implementation = ["androidx.appcompat:appcompat:1.7.0", "com.google.android.material:material:1.12.0", "kotlin-stdlib", "androidx.lifecycle:lifecycle-runtime-ktx:2.8.7", "org.jetbrains.kotlinx:kotlinx-coroutines-android:1.8.1"]
+implementation = ["androidx.appcompat:appcompat:1.7.0", "com.google.android.material:material:1.12.0", "kotlin-stdlib", "androidx.recyclerview:recyclerview:1.3.2", "androidx.lifecycle:lifecycle-runtime-ktx:2.8.7", "org.jetbrains.kotlinx:kotlinx-coroutines-android:1.8.1"]
